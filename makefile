@@ -91,6 +91,11 @@ rebuild: clean all
 docs: doxygen-cfg.txt 
 	doxygen doxygen-cfg.txt
 
+# Add 'style' for more warnings
+.PHONY: cppcheck
+cppcheck: CSAL.cppcheck
+	cppcheck --project=CSAL.cppcheck -iexperimental --enable=warning,performance,portability
+
 #
 # Check formatting: --dry-run requires clang-format v10
 #

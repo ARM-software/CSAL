@@ -125,7 +125,7 @@ int main(int argc, char **argv)
         if (n < 0) {
             perror("read");
         } else {
-            fprintf(stderr, "read %u bytes\n", n);
+            fprintf(stderr, "read %u bytes\n", (unsigned int)n);
         }
     } else {
         perror("lseek");

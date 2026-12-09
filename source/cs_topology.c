@@ -887,13 +887,12 @@ cs_device_t cs_device_register(cs_physaddr_t addr)
 
 int cs_exclude_range(cs_physaddr_t from, cs_physaddr_t to)
 {
-    struct addr_exclude *a =
-            (struct addr_exclude *)malloc(sizeof(struct addr_exclude));
-    if (a == NULL) {
-        return -1;
-    }
     assert(from <= to);
     if (from < to) {
+        struct addr_exclude *a = (struct addr_exclude *)malloc(sizeof(struct addr_exclude));
+        if (a == NULL) {
+            return -1;
+        }
         a->from = from;
         a->to = to;
         a->next = G.exclusions;

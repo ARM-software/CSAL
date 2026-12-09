@@ -84,7 +84,7 @@ struct board {
      */
     int (*do_registration)(struct cs_devices_t *devices);
     /**< pointer to board specific registration function */
-    int n_cpu;            /**< number of CPUs on the board. */
+    unsigned int n_cpu;            /**< number of CPUs on the board. */
     const char *hardware; /**< Name of the hardware - to be matched to a read from `/proc/cpuinfo` */
 };
 

@@ -102,13 +102,13 @@ static unsigned long kernel_virtual_address(void)
 #endif /* UNIX_USERSPACE */
 
 
-static void create_dump_ini(int index, cs_device_t device, bool zeroindex,
+static void create_dump_ini(unsigned int index, cs_device_t device, bool zeroindex,
                             char *name_buf, size_t name_buf_size)
 {
     char buf[8192];
     char filename[32];
     FILE *fd;
-    sprintf(filename, "device_%d.ini", index);
+    sprintf(filename, "device_%u.ini", index);
     fd = fopen(filename, "w");
     if (!fd) {
         perror("can't open trace metadata output file");
@@ -235,6 +235,7 @@ int dump_kernel_memory(char const *fn, unsigned long start,
         } else {
             err = 1;
         }
+        (void)munmap(local, mapsize);
     }
 
 #else  /* for bare-metal */
@@ -305,10 +306,11 @@ static void do_fetch_trace_etb(cs_device_t etb, char const *name,
 
 /********************** API functions *****************************/
 
-void do_dump_config(const struct board *board,
-                    const struct cs_devices_t *devices, int do_dump_swstim)
+int do_dump_config(const struct board *board,
+                   const struct cs_devices_t *devices, int do_dump_swstim)
 {
-    int i, index = 0;
+    unsigned int i;
+    unsigned int index = 0;
     int aarch64;
     unsigned int CPSR_VAL, SCTLR_EL1_val;
     int dumped_kernel;
@@ -330,6 +332,9 @@ void do_dump_config(const struct board *board,
 
     /* Top level contents file */
     fdContents = fopen("snapshot.ini", "w");
+    if (!fdContents) {
+        return -1;
+    }
 
     fputs("[snapshot]\n", fdContents);
     fputs("version=1.0\n\n", fdContents);
@@ -382,14 +387,14 @@ void do_dump_config(const struct board *board,
     /* CPU PTMs */
     for (i = 0; i < board->n_cpu; ++i) {
         create_dump_ini(index, devices->ptm[i], false, ptm_names[i], 32);
-        fprintf(fdContents, "device%d=device_%d.ini\n", index, index);
+        fprintf(fdContents, "device%u=device_%u.ini\n", index, index);
         index++;
     }
 
     /* ITM/STM */
     if (do_dump_swstim) {
         create_dump_ini(index, devices->itm, false, itm_name, 32);
-        fprintf(fdContents, "device%d=device_%d.ini\n", index, index);
+        fprintf(fdContents, "device%u=device_%u.ini\n", index, index);
         index++;
     }
     fputs("\n", fdContents);
@@ -402,6 +407,9 @@ void do_dump_config(const struct board *board,
 
     /* Assumes single ETB for all cores */
     fd_trace_ini = fopen("trace.ini", "w");
+    if (!fd_trace_ini) {
+        return -1;
+    }
 
     /* Generate comma separated list of buffers */
     separate_itm_buffer = (devices->itm_etb != NULL && do_dump_swstim);
@@ -441,14 +449,16 @@ void do_dump_config(const struct board *board,
     /* core to source mapping */
     fputs("[core_trace_sources]\n", fd_trace_ini);
     for (i = 0; i < board->n_cpu; ++i) {
-        fprintf(fd_trace_ini, "cpu_%d=%s\n", i, ptm_names[i]);
+        fprintf(fd_trace_ini, "cpu_%u=%s\n", i, ptm_names[i]);
     }
 
     fclose(fd_trace_ini);
 
     if (registration_verbose)
         printf("CSUTIL: Created trace configuration export files\n");
+    return 0;
 }
+
 
 void do_fetch_trace(const struct cs_devices_t *devices, int do_dump_swstim)
 {
@@ -459,6 +469,7 @@ void do_fetch_trace(const struct cs_devices_t *devices, int do_dump_swstim)
         do_fetch_trace_etb(devices->itm_etb, "ITM/STM", "cstraceitm.bin");
     }
 }
+
 
 void set_kernel_trace_dump_range(unsigned long start, unsigned long end)
 {

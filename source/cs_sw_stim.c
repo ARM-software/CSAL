@@ -280,7 +280,7 @@ int cs_stm_ext_write(cs_device_t dev, const unsigned int port,
                      const int trans_type)
 {
     struct cs_device *d = DEV(dev);
-    int write_unit_size = d->v.stm.s_config.spfeat2.bits.dsize == 1 ? 8 : 4; /* byte size starts out @ fundamnetal data size for the unit */
+    int write_unit_size = d->v.stm.s_config.spfeat2.bits.dsize == 1 ? 8 : 4; /* byte size starts out @ fundamental data size for the unit */
     unsigned char *master = d->v.stm.ext_ports[d->v.stm.current_master];
     int bytes_written = 0;
 
@@ -290,13 +290,16 @@ int cs_stm_ext_write(cs_device_t dev, const unsigned int port,
 
 
     assert(d->type == DEV_STM);
-    assert(STM_OP_VALID(trans_type));
-    assert((value != 0) || !STM_OP_DATA(trans_type));
     assert((int)port < cs_trace_swstim_get_port_count(dev));
     assert(master != NULL);
-    assert((value == 0) || (length > 0));
 
+    if (!STM_OP_VALID(trans_type)) {
+        return -1;
+    }
     if (STM_OP_DATA(trans_type)) {
+        if (value == NULL || length <= 0) {
+            return -1;
+        }
         while ((length - bytes_written) >= write_unit_size) {
             if (write_unit_size == 4)
                 *(uint32_t volatile *)(master + port * 256 +
@@ -328,7 +331,7 @@ int cs_stm_ext_write(cs_device_t dev, const unsigned int port,
             }
         }
     } else {
-        /* none data - just write a 0 value */
+        /* no data - just write a 0 value */
         *(uint32_t volatile *)(master + port * 256 +
                                s_op_offsets[trans_type]) = 0;
     }

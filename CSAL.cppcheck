@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="1">
+    <root name="."/>
+    <!-- Linux AArch64 userspace release configuration (build/makefile).
+         Select one target to avoid exploring incompatible macro combinations.
+         Kernel modules in coresight-tools/cskern need a separate configuration.
+         Run: cppcheck --project=CSAL.cppcheck --enable=warning,style,performance,portability
+    -->
+    <platform>unix64</platform>
+    <includedir>
+        <dir name="include/"/>
+        <dir name="source/"/>
+        <dir name="demos/"/>
+        <dir name="experimental/"/>
+        <dir name="devmemd/"/>
+    </includedir>
+    <defines>
+        <define name="__linux__=1"/>
+        <define name="__aarch64__=1"/>
+        <define name="UNIX_USERSPACE=1"/>
+        <define name="CS_VA64BIT=1"/>
+        <define name="LPAE=1"/>
+        <define name="NDEBUG=1"/>
+        <define name="CSAL_LEGACY32=1"/>
+        <define name="CSAL_WARN_DEPRECATED=0"/>
+    </defines>
+    <undefines>
+        <undefine name="__KERNEL__"/>
+        <undefine name="MODULE"/>
+        <undefine name="UNIX_KERNEL"/>
+        <undefine name="BAREMETAL"/>
+        <undefine name="__arm__"/>
+        <undefine name="DEBUG"/>
+        <undefine name="USE_DEVMEMD"/>
+        <undefine name="USING_V7_DBG_HALT"/>
+    </undefines>
+    <paths>
+        <dir name="source/"/>
+        <dir name="demos/"/>
+        <dir name="experimental/"/>
+        <dir name="devmemd/"/>
+        <dir name="coresight-tools/csinfo/"/>
+    </paths>
+    <libraries>
+        <library>posix</library>
+    </libraries>
+</project>

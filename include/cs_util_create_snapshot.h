@@ -74,9 +74,9 @@ int dump_kernel_memory(char const *fn, unsigned long start,
  * @param do_dump_swstim : set none-zero to create SWSTIM snapshot items
  *
  */
-void do_dump_config(const struct board *board,
-                    const struct cs_devices_t *devices,
-                    int do_dump_swstim);
+int do_dump_config(const struct board *board,
+                   const struct cs_devices_t *devices,
+                   int do_dump_swstim);
 
 /*!
  * Fetches trace from configured sinks and saves to files required for the snapshot configuration 

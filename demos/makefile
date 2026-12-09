@@ -117,6 +117,7 @@ csls: bin_dir $(CSLS_OBJS) $(CS_LIB_DIR)/lib$(LIB_NAME).a $(BIN_DIR)/makefile
 
 #  **** build the tracedemo program
 CSTD_SRC=   tracedemo.c \
+			cs_demo_affinity.c \
 			cs_demo_known_boards.c
 
 CSTD_OBJS=$(addprefix $(BUILD_DIR)/,$(CSTD_SRC:%.c=%.o))
@@ -127,6 +128,7 @@ tracedemo: bin_dir $(CSTD_OBJS) $(CS_LIB_DIR)/lib$(LIB_NAME).a $(CS_LIB_DIR)/lib
 
 #  **** build the trace_cti_stop program
 CSTDCTI_SRC=tracedemo_cti_stop.c \
+			cs_demo_affinity.c \
 			cs_demo_known_boards.c
 
 CSTDCTI_OBJS=$(addprefix $(BUILD_DIR)/,$(CSTDCTI_SRC:%.c=%.o))

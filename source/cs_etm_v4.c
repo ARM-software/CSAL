@@ -925,10 +925,10 @@ int _cs_etm_v4_config_print(struct cs_device *d, cs_etmv4_config_t *c)
             }
             printf("\n");
         }
-        printf("\t\t.dataen = %d: Data trace element %s\n",
+        printf("\t\t.dataen = %u: Data trace element %s\n",
                (c->eventctlr1r >> 4) & 0x1,
                c->eventctlr1r & 0x10 ? "on event 0" : "disabled");
-        printf("\t\t.atb = %d: ATB trace trigger %s\n",
+        printf("\t\t.atb = %u: ATB trace trigger %s\n",
                (c->eventctlr1r >> 11) & 0x1,
                (c->eventctlr1r >> 11) & 0x1 ? "enabled" : "disabled");
 
@@ -949,7 +949,7 @@ int _cs_etm_v4_config_print(struct cs_device *d, cs_etmv4_config_t *c)
         printf("\t.exlevel_s = %01X, ELs off:%s\n\t.exlevel_ns = %01X, ELs off:%s\n",
                (c->victlr >> 16) & 0xF, sz_buf1, (c->victlr >> 20) & 0xF,
                sz_buf2);
-        printf("\t.ssstatus = %d (StartStop = %s)\n",
+        printf("\t.ssstatus = %u (StartStop = %s)\n",
                (c->victlr >> 9) & 0x1,
                (c->victlr & 0x200) ? "started" : "stopped");
         printf("\tVIIECTLR = %08X\n", c->viiectlr);
@@ -1023,7 +1023,7 @@ int _cs_etm_v4_config_print(struct cs_device *d, cs_etmv4_config_t *c)
     }
 
     if (c->flags & CS_ETMC_RES_SEL) {
-        printf("\n===Resource Selection Registers (%d) ===\n",
+        printf("\n===Resource Selection Registers (%u) ===\n",
                (c->scv4->idr4.bits.numrspair + 1) * 2);
         printf("\tRSCTLR0 => Fixed resource = FALSE / NEVER\n");
         printf("\tRSCTLR1 => Fixed resource = TRUE  / ALWAYS\n");
@@ -1069,12 +1069,12 @@ int _cs_etm_v4_config_print(struct cs_device *d, cs_etmv4_config_t *c)
                     _bitnums_as_str(16, c->ss_comps[i].ssccr & 0xFFFF,
                                     sz_buf1);
 
-                    printf("\tSSCCR%d = %08X, (ARPair=%02X [%s], ACSingle=%04X [%s] RST=%d)\n",
+                    printf("\tSSCCR%d = %08X, (ARPair=%02X [%s], ACSingle=%04X [%s] RST=%u)\n",
                            i, c->ss_comps[i].ssccr,
                            (c->ss_comps[i].ssccr >> 16) & 0xFF, sz_buf2,
                            c->ss_comps[i].ssccr & 0xFFFF, sz_buf1,
                            (c->ss_comps[i].ssccr >> 24) & 0x1);
-                    printf("\tSSCSR%d = %08X, (Status=%d, Support: PC:%s; DV:%s, DA:%s, INST:%s)\n",
+                    printf("\tSSCSR%d = %08X, (Status=%u, Support: PC:%s; DV:%s, DA:%s, INST:%s)\n",
                            i, c->ss_comps[i].sscsr,
                            (c->ss_comps[i].sscsr >> 31) & 0x1,
                            ((c->ss_comps[i].sscsr >> 3) & 0x1) ? "Y" : "N",
@@ -1122,7 +1122,7 @@ int _cs_etm_v4_config_print(struct cs_device *d, cs_etmv4_config_t *c)
                     if (a_size == 64)
                         printf("%08X", c->addr_comps[i].acvr_h);
                     printf("%08X\n", c->addr_comps[i].acvr_l);
-                    printf("\tACATR%d = %08X, (Type:%s, Context: %s Ctxt-comp %d,",
+                    printf("\tACATR%d = %08X, (Type:%s, Context: %s Ctxt-comp %u,",
                            i, c->addr_comps[i].acatr_l,
                            tname[(c->addr_comps[i].acatr_l) & 0x3],
                            ctxttname[(c->addr_comps[i].acatr_l >> 2) & 0x3],

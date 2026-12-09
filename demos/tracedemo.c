@@ -25,6 +25,7 @@
 #include "csaccess.h"
 #include "cs_utility.h"
 #include "cs_demo_known_boards.h"
+#include "cs_demo_affinity.h"
 
 /* The CS register specification is needed only for the filter details in
    ETM/PTM configuration - this should be abstracted out somehow (TBD) */
@@ -494,33 +495,6 @@ static void do_generate_synthetic_trace_data()
 #endif
 
 
-/** Show process current affinity */
-static int show_affinity(void)
-{
-    int rc, n, i;
-    cpu_set_t cpus;
-    rc = sched_getaffinity(/*calling process */ 0, sizeof cpus, &cpus);
-    if (rc < 0) {
-        perror("sched_getaffinity");
-        return rc;
-    }
-    printf("** Currently affine CPUs:");
-    /* On older kernels, CPU_COUNT is not available */
-#ifdef CPU_COUNT
-    n = CPU_COUNT(&cpus);
-#else
-    n = CPU_SETSIZE;
-#endif
-    for (i = 0; n > 0; ++i) {
-        if (CPU_ISSET(i, &cpus)) {
-            printf(" #%u", i);
-            --n;
-        }
-    }
-    printf("\n");
-    return rc;
-}
-
 /** Set process affinity to a single specified CPU */
 static int set_affinity(unsigned int cpu)
 {
@@ -633,7 +607,7 @@ int main(int argc, char **argv)
                     if (i + 1 < argc) {
                         etb_post_trig_words =
                                 strtoul(argv[i + 1], NULL, 0);
-                        printf("Collecting %d words in ETB after trigger\n",
+                        printf("Collecting %u words in ETB after trigger\n",
                                etb_post_trig_words);
                         ++i;
                     } else {
@@ -716,7 +690,7 @@ int main(int argc, char **argv)
         if (set_affinity(cpu_to_trace) < 0) {
             return EXIT_FAILURE;
         }
-        printf("CSDEMO: affinity set to CPU #%u\n", cpu_to_trace);
+        printf("CSDEMO: affinity set to CPU #%u\n", (unsigned int)cpu_to_trace);
         show_affinity();
     }
 
@@ -769,7 +743,7 @@ int main(int argc, char **argv)
         pause_demo();
     }
 
-    printf("CSDEMO: trace buffer contents: %u bytes\n",
+    printf("CSDEMO: trace buffer contents: %d bytes\n",
            cs_get_buffer_unread_bytes(devices.etb));
 
     pause_demo();
@@ -815,7 +789,7 @@ int main(int argc, char **argv)
         cs_sink_disable(devices.itm_etb);
     }
 
-    printf("CSDEMO: trace buffer contents: %u bytes\n",
+    printf("CSDEMO: trace buffer contents: %d bytes\n",
            cs_get_buffer_unread_bytes(devices.etb));
 
     pause_demo();

@@ -39,14 +39,14 @@ extern "C" {
  *
  *  \param mtype    Data format e.g. CS_METADATA_INI
  *  \param dev      Device descriptor
- *  \param trace_id Trace index
+ *  \param trace_id Trace index in metadata
  *  \param buf      Output buffer
  *  \param size     Size of output buffer - allow 200 bytes per trace source
  *  \param name_buf Buffer to receive name of trace device
  *  \param name_buf_size Size of name buffer
  *  \return         Number of bytes written, or needed
  */
-int cs_get_trace_metadata(int mtype, cs_device_t dev, int trace_id,
+int cs_get_trace_metadata(int mtype, cs_device_t dev, unsigned int trace_id,
                           char *buf, unsigned int size, char *name_buf,
                           unsigned int name_buf_size);
 

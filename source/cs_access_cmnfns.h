@@ -26,6 +26,7 @@ extern "C" {
 #include "cs_types.h"
 /* Now one of UNIX_USERSPACE, UNIX_KERNEL or BAREMETAL will have been defined. */
 
+#include "cs_lib_version.h"
 #include "cs_init_manage.h"
 #include "cs_etm_types.h"
 #include "cs_etmv4_types.h"
@@ -60,9 +61,6 @@ extern "C" {
 #include "cs_stub_devmemd.h"
 #endif /* USE_DEVMEMD */
 
-
-#define CS_LIB_VERSION_MAJ 0x03
-#define CS_LIB_VERSION_MIN 0x04
 
 /*
   DIAG defines whether this build is capable of writing diagnostic messages.

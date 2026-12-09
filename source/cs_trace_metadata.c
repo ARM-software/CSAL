@@ -167,7 +167,7 @@ static int cs_get_etm_metadata(cs_device_t dev, struct etm_metadata *m)
 /*
   Generate trace metadata for DS-5. 
 */
-int cs_get_trace_metadata(int mtype, cs_device_t dev, int trace_id,
+int cs_get_trace_metadata(int mtype, cs_device_t dev, unsigned int trace_id,
                           char *buf, unsigned int size, char *name_buf,
                           unsigned int name_buf_size)
 {
