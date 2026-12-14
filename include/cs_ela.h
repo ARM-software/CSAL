@@ -198,6 +198,8 @@ uint64_t cs_ela_get_signals(cs_ela_signals_t const *, unsigned int pos, unsigned
 
 /**
    Insert a value, up to 64 bits, at an arbitrary offset.
+   Return -1 without modifying the buffer if the width or range is invalid.
+   The range must fit the buffer and, when nonzero, its n_bits width.
  */
 int cs_ela_set_signals(cs_ela_signals_t *, unsigned int pos, unsigned int n, uint64_t value);
 

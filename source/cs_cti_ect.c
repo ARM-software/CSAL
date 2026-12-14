@@ -123,7 +123,9 @@ int cs_cti_set_trigin_channels(cs_device_t cti, unsigned int ctiport,
 {
     struct cs_device *d = DEV(cti);
     assert(d->type == DEV_CTI);
-    assert(ctiport <= CTI_MAX_IN_PORTS);
+    if (ctiport >= d->v.cti.n_triggers) {
+        return -1;
+    }
 
     _cs_unlock(d);
     return _cs_write32(d, CS_CTIINEN(ctiport), mask);
@@ -134,7 +136,9 @@ int cs_cti_set_trigout_channels(cs_device_t cti, unsigned int ctiport,
 {
     struct cs_device *d = DEV(cti);
     assert(d->type == DEV_CTI);
-    assert(ctiport <= CTI_MAX_OUT_PORTS);
+    if (ctiport >= d->v.cti.n_triggers) {
+        return -1;
+    }
 
     _cs_unlock(d);
     return _cs_write32(d, CS_CTIOUTEN(ctiport), mask);
@@ -173,7 +177,9 @@ int cs_cti_pulse_channel(cs_device_t cti, unsigned int channel)
 {
     struct cs_device *d = DEV(cti);
     assert(d->type == DEV_CTI);
-    assert(channel < d->v.cti.n_channels);
+    if (channel >= d->v.cti.n_channels) {
+        return -1;
+    }
 
     _cs_unlock(d);
     return _cs_write32_wo(d, CS_CTIAPPPULSE, (1U << channel));
@@ -183,7 +189,9 @@ int cs_cti_set_active_channel(cs_device_t cti, unsigned int channel)
 {
     struct cs_device *d = DEV(cti);
     assert(d->type == DEV_CTI);
-    assert(channel < d->v.cti.n_channels);
+    if (channel >= d->v.cti.n_channels) {
+        return -1;
+    }
 
     _cs_unlock(d);
     return _cs_set32(d, CS_CTIAPPSET, (0x1U << channel));
@@ -193,7 +201,9 @@ int cs_cti_clear_active_channel(cs_device_t cti, unsigned int channel)
 {
     struct cs_device *d = DEV(cti);
     assert(d->type == DEV_CTI);
-    assert(channel < d->v.cti.n_channels);
+    if (channel >= d->v.cti.n_channels) {
+        return -1;
+    }
 
     _cs_unlock(d);
     return _cs_set32(d, CS_CTIAPPCLEAR, (0x1U << channel));
@@ -391,7 +401,9 @@ int cs_cti_connect_trigsrc(cs_device_t dev, unsigned int devport,
 {
     struct cs_device *d = DEV(src.cti);
     assert(DEV(dev)->type != DEV_CTI);
-    assert(trigisvalid(src));
+    if (!trigisvalid(src) || src.ctiport >= d->v.cti.n_triggers) {
+        return -1;
+    }
     d->v.cti.src[src.ctiport].dev = DEV(dev);
     d->v.cti.src[src.ctiport].devportid = devport;
     return 0;
@@ -402,7 +414,9 @@ int cs_cti_connect_trigdst(cs_trigdst_t dst, cs_device_t dev,
 {
     struct cs_device *d = DEV(dst.cti);
     assert(DEV(dev)->type != DEV_CTI);
-    assert(trigisvalid(dst));
+    if (!trigisvalid(dst) || dst.ctiport >= d->v.cti.n_triggers) {
+        return -1;
+    }
     d->v.cti.dst[dst.ctiport].dev = DEV(dev);
     d->v.cti.dst[dst.ctiport].devportid = devport;
     return 0;
@@ -469,6 +483,10 @@ cs_channel_t cs_ect_get_channel(void)
 int cs_ect_add_trigsrc(cs_channel_t chan, cs_trigsrc_t src)
 {
     struct cs_channel *c = (struct cs_channel *)chan;
+    if (!trigisvalid(src) ||
+        src.ctiport >= DEV(src.cti)->v.cti.n_triggers) {
+        return -1;
+    }
     if (c->n_src == CS_CHAN_LIMIT - 1) {
         return -1;
     } else {
@@ -480,6 +498,10 @@ int cs_ect_add_trigsrc(cs_channel_t chan, cs_trigsrc_t src)
 int cs_ect_add_trigdst(cs_channel_t chan, cs_trigdst_t dst)
 {
     struct cs_channel *c = (struct cs_channel *)chan;
+    if (!trigisvalid(dst) ||
+        dst.ctiport >= DEV(dst.cti)->v.cti.n_triggers) {
+        return -1;
+    }
     if (c->n_dst == CS_CHAN_LIMIT - 1) {
         return -1;
     } else {

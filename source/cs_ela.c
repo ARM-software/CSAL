@@ -45,12 +45,13 @@ int cs_ela_clear_signals(cs_device_t dev, cs_ela_signals_t *sigs)
 /* Helper function - no device access */
 int cs_ela_set_signals(cs_ela_signals_t *sigs, unsigned int bit_offset, unsigned int n_bits, uint64_t value)
 {
-    if (sigs->n_bits != 0 && (bit_offset + n_bits > sigs->n_bits)) {
-        if (0) {
-            fprintf(stderr, "trying to set bits [%u:%u] in %u-bit signal vector\n",
-                    bit_offset + n_bits - 1, bit_offset, sigs->n_bits);
-        }
-        return 1;
+    /* Check physical capacity even when the logical width is unspecified.
+       Subtraction avoids wrapping bit_offset + n_bits. */
+    if (n_bits > 64 || bit_offset > CS_ELA_MAX_SIGNALS ||
+        n_bits > CS_ELA_MAX_SIGNALS - bit_offset ||
+        (sigs->n_bits != 0 &&
+         (bit_offset > sigs->n_bits || n_bits > sigs->n_bits - bit_offset))) {
+        return -1;
     }
     while (n_bits) {
         unsigned int wix = bit_offset / 32;
