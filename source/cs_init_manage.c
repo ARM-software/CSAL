@@ -41,7 +41,7 @@ int cs_init(void)
 #ifdef UNIX_USERSPACE
 #ifndef USE_DEVMEMD
     {
-        int fd = open("/dev/mem", O_RDWR);
+        int fd = open("/dev/mem", O_RDWR | O_CLOEXEC);
         if (fd < 0) {
             G.mem_fd = -1;
             return cs_report_error("can't open /dev/mem");
