@@ -27,6 +27,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <assert.h>
+#include <errno.h>
 
 #include <unistd.h>
 #include <fcntl.h>
@@ -37,46 +38,66 @@
 
 static int devmemd_fd = -1;
 
-static void devmemd_req(devmemd_request_t *req, devmemd_response_t *rsp)
+static int devmemd_req(devmemd_request_t *req, devmemd_response_t *rsp)
 {
-    static int seq;
-    int rc;
+    static unsigned int seq;
     devmemd_response_t lrsp;
-    assert(req != NULL);
-    if (!rsp) {
-        rsp = &lrsp;
-        memset(rsp, 0, sizeof *rsp);
+    size_t done = 0;
+    ssize_t n;
+    if (devmemd_fd < 0) {
+        return -1;
     }
+    if (rsp == NULL) {
+        rsp = &lrsp;
+    }
+    memset(rsp, 0, sizeof *rsp);
     req->seq = ++seq;
     req->pkt_len = sizeof *req;
-    rc = send(devmemd_fd, req, sizeof *req, 0);
-    rc = recv(devmemd_fd, rsp, sizeof *rsp, 0);
-    if (rc != sizeof *rsp) {
-        fprintf(stderr, "** csaccess: only %d bytes returned from devmemd\n", rc);
-        exit(EXIT_FAILURE);
+    while (done < sizeof *req) {
+        n = send(devmemd_fd, (char *)req + done, sizeof *req - done, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            goto failed;
+        }
+        done += n;
+    }
+    done = 0;
+    while (done < sizeof *rsp) {
+        n = recv(devmemd_fd, (char *)rsp + done, sizeof *rsp - done, 0);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            goto failed;
+        }
+        done += n;
     }
     if (rsp->status != DEVMEMD_ERR_OK || rsp->seq != req->seq) {
-        fprintf(stderr, "** csaccess: devmemd failed (req=%d, addr=0x%lx), rc=%d\n",
-                req->req, req->phys_addr, rsp->status);
-        exit(EXIT_FAILURE);
+        return -1;
     }
+    return 0;
+failed:
+    devmemd_close();
+    return -1;
 }
 
-void devmemd_verbose(int n)
+int devmemd_verbose(int n)
 {
     devmemd_request_t req;
     memset(&req, 0, sizeof req);
     req.req = DEVMEMD_REQ_NOISE;
     req.data = n;
-    devmemd_req(&req, NULL);
+    return devmemd_req(&req, NULL);
 }
 
-static void devmemd_reset(void)
+static int devmemd_reset(void)
 {
     devmemd_request_t req;
     memset(&req, 0, sizeof req);
     req.req = DEVMEMD_REQ_RESET;
-    devmemd_req(&req, NULL);
+    return devmemd_req(&req, NULL);
 }
 
 unsigned long devmemd_pagesize(void)
@@ -85,94 +106,114 @@ unsigned long devmemd_pagesize(void)
     devmemd_response_t rsp;
     memset(&req, 0, sizeof req);
     req.req = DEVMEMD_REQ_PAGE;
-    devmemd_req(&req, &rsp);
+    if (devmemd_req(&req, &rsp) < 0) {
+        return 0;
+    }
     return rsp.data;
 }
 
-void devmemd_init(void)
+int devmemd_init(void)
 {
+    struct addrinfo hints, *ainfo;
+    const char *address = getenv("DEVMEMD");
+    const char *separator;
+    char *port_end;
+    long port;
+    char host[256];
+    size_t length;
     int rc;
-    struct addrinfo *ainfo;
-    struct sockaddr_in remote;
-    int port;
-    char *devmemd = getenv("DEVMEMD");
-    char *ix;
-    if (!devmemd) {
-        fprintf(stderr, "** csaccess: built with USE_DEVMEMD, but DEVMEMD environment variable not set\n");
-        exit(EXIT_FAILURE);
+    if (address == NULL || (separator = strchr(address, ':')) == NULL) {
+        return -1;
     }
-    ix = strchr(devmemd, ':');
-    if (!ix) {
-    badaddr:
-        fprintf(stderr, "** csaccess: DEVMEMD must be <addr>:<port>: %s\n", devmemd);
-        exit(EXIT_FAILURE);
+    port = strtol(separator + 1, &port_end, 10);
+    if (port_end == separator + 1 || *port_end != '\0' || port < 1 || port > 65535) {
+        return -1;
     }
-    memset(&remote, 0, sizeof remote);
-    port = atoi(ix + 1);
-    if (port <= 0 || port > 0xffff) {
-        goto badaddr;
+    length = separator - address;
+    if (length == 0 || length >= sizeof host) {
+        return -1;
     }
-    *ix = '\0';
-    rc = getaddrinfo(devmemd, NULL, NULL, &ainfo);
-    if (rc != 0) {
-        fprintf(stderr, "** csaccess: '%s': %s\n", devmemd, gai_strerror(rc));
-        exit(EXIT_FAILURE);
+    memcpy(host, address, length);
+    host[length] = '\0';
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICSERV;
+    if (getaddrinfo(host, separator + 1, &hints, &ainfo) != 0) {
+        return -1;
     }
-    struct sockaddr_in *rp = (struct sockaddr_in *)ainfo->ai_addr;
-    fprintf(stderr, "** csaccess: opening connection to %s (%s) port %d\n",
-            devmemd, inet_ntoa(rp->sin_addr), port);
-    assert(rp->sin_family == AF_INET);
-    rp->sin_port = htons(port);
-    devmemd_fd = socket(ainfo->ai_family, ainfo->ai_socktype, 0);
-    rc = connect(devmemd_fd, ainfo->ai_addr, sizeof(*ainfo->ai_addr));
-    if (rc < 0) {
-        fprintf(stderr, "** csaccess: can't connect to devmemd at %s: %s:%u\n",
-                devmemd, inet_ntoa(rp->sin_addr), ntohs(rp->sin_port));
-        exit(EXIT_FAILURE);
-    }
+    devmemd_close();
+    devmemd_fd = socket(ainfo->ai_family, ainfo->ai_socktype, ainfo->ai_protocol);
+    rc = devmemd_fd < 0 ? -1 : connect(devmemd_fd, ainfo->ai_addr, ainfo->ai_addrlen);
     freeaddrinfo(ainfo);
-    devmemd_reset();
-    //devmemd_verbose(3);
-    //fprintf(stderr, "** csaccess: remote page size = 0x%lx\n", devmemd_pagesize());
+    if (rc < 0 || devmemd_reset() < 0) {
+        devmemd_close();
+        return -1;
+    }
+    return 0;
 }
 
-void devmemd_close(void)
+int devmemd_close(void)
 {
     if (devmemd_fd != -1) {
-        close(devmemd_fd);
+        int rc = close(devmemd_fd);
         devmemd_fd = -1;
+        return rc < 0 ? -1 : 0;
     }
+    return 0;
 }
 
 
-uint32_t devmemd_read32(unsigned long addr)
+int devmemd_read32_checked(unsigned long addr, uint32_t *value)
 {
     devmemd_request_t req;
+    *value = 0;
     devmemd_response_t rsp;
     memset(&req, 0, sizeof req);
     req.req = DEVMEMD_REQ_READ;
     req.size = 4;
     req.phys_addr = addr;
-    devmemd_req(&req, &rsp);
+    if (devmemd_req(&req, &rsp) < 0) {
+        return -1;
+    }
 #if 0 
     fprintf(stderr, "  0x%08lx (%u) -> 0x%lx\n", addr, req.size, rsp.data);
 #endif
-    return (uint32_t)rsp.data;
+    *value = rsp.data;
+    return 0;
+}
+
+uint32_t devmemd_read32(unsigned long addr)
+{
+    uint32_t value;
+    devmemd_read32_checked(addr, &value);
+    return value;
+}
+
+int devmemd_read64_checked(unsigned long addr, uint64_t *value)
+{
+    devmemd_request_t req;
+    *value = 0;
+    devmemd_response_t rsp;
+    memset(&req, 0, sizeof req);
+    req.req = DEVMEMD_REQ_READ;
+    req.size = 8;
+    req.phys_addr = addr;
+    if (devmemd_req(&req, &rsp) < 0) {
+        return -1;
+    }
+    *value = rsp.data;
+    return 0;
 }
 
 uint64_t devmemd_read64(unsigned long addr)
 {
-    devmemd_request_t req;
-    devmemd_response_t rsp;
-    memset(&req, 0, sizeof req);
-    req.req = DEVMEMD_REQ_READ;
-    req.size = 8;
-    req.phys_addr = addr;
-    devmemd_req(&req, &rsp);
-    return rsp.data;
+    uint64_t value;
+    devmemd_read64_checked(addr, &value);
+    return value;
 }
 
-void devmemd_write32(unsigned long addr, uint32_t data)
+int devmemd_write32(unsigned long addr, uint32_t data)
 {
     devmemd_request_t req;
     memset(&req, 0, sizeof req);
@@ -180,10 +221,10 @@ void devmemd_write32(unsigned long addr, uint32_t data)
     req.size = 4;
     req.phys_addr = addr;
     req.data = data;
-    devmemd_req(&req, NULL);
+    return devmemd_req(&req, NULL);
 }
 
-void devmemd_write64(unsigned long addr, uint64_t data)
+int devmemd_write64(unsigned long addr, uint64_t data)
 {
     devmemd_request_t req;
     memset(&req, 0, sizeof req);
@@ -191,7 +232,7 @@ void devmemd_write64(unsigned long addr, uint64_t data)
     req.size = 8;
     req.phys_addr = addr;
     req.data = data;
-    devmemd_req(&req, NULL);
+    return devmemd_req(&req, NULL);
 }
 
 #endif

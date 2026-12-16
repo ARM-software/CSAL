@@ -428,7 +428,7 @@ int cs_clear_trace_buffer(cs_device_t dev, unsigned int data)
     }
     size_words = d->v.etb.buffer_size_bytes >> 2;
     for (i = 0; i < size_words; ++i) {
-        _cs_write32(d, CS_ETB_RAM_WRITE_DATA, data);
+        _cs_write32_wo(d, CS_ETB_RAM_WRITE_DATA, data);
     }
     /* The write-pointer should have wrapped */
     assert(_cs_read32(d, CS_ETB_RAM_WR_PTR) == 0);
@@ -459,7 +459,7 @@ int cs_insert_trace_data(cs_device_t dev, void const *buf,
     optr = _cs_read32(d, CS_ETB_RAM_WR_PTR);
     while (size > 0) {
         unsigned int data = *ip++;
-        _cs_write32(d, CS_ETB_RAM_WRITE_DATA, data);
+        _cs_write32_wo(d, CS_ETB_RAM_WRITE_DATA, data);
         size -= 4;
         /* As a diagnostic check, check that the write-pointer has incremented */
         if (0) {

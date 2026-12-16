@@ -69,8 +69,8 @@ int dump_kernel_memory(char const *fn, unsigned long start,
  *
  * Snapshot items for SWSTIM devices (ITM/STM) is optional.
  *
- * @param *board : pointer to the hardware board structure.
- * @param *devices : pointer to the devices configured on the board.
+ * @param board : pointer to the hardware board structure.
+ * @param devices : pointer to the devices configured on the board.
  * @param do_dump_swstim : set none-zero to create SWSTIM snapshot items
  *
  */
@@ -82,12 +82,14 @@ int do_dump_config(const struct board *board,
  * Fetches trace from configured sinks and saves to files required for the snapshot configuration 
  * dumped above.
  *
- * @param *devices : pointer to the devices configured on the board.
+ * @param devices : pointer to the devices configured on the board.
  * @param do_dump_swstim : set none-zero to create SWSTIM trace data files.
  *
+ * \return 0 on success (including empty buffers), -1 on capture or file
+ * output failure. Both configured sinks are attempted even if one fails.
  */
-void do_fetch_trace(const struct cs_devices_t *devices,
-                    int do_dump_swstim);
+int do_fetch_trace(const struct cs_devices_t *devices,
+                   int do_dump_swstim);
 
 /** @}*/
 #endif /* CS_UTIL_CREATE_SNAPSHOT_H */

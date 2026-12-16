@@ -20,9 +20,79 @@
 #include "cs_reg_access.h"
 
 
+int cs_device_diag_quiet(cs_device_t dev, int quiet)
+{
+    struct cs_device *d = (struct cs_device *)dev;
+    int previous;
+    if (d == NULL) {
+        return cs_report_error("invalid device descriptor");
+    }
+    previous = d->diag_quiet;
+    d->diag_quiet = quiet != 0;
+    return previous;
+}
+
+unsigned int cs_device_error_mask(cs_device_t dev)
+{
+    if (dev == CS_ERRDESC) {
+        cs_report_error("invalid device descriptor");
+        return CS_DEVICE_ERROR_API;
+    }
+    return DEV(dev)->sticky_errors;
+}
+
+int cs_device_clear_errors(cs_device_t dev, unsigned int mask)
+{
+    if (dev == CS_ERRDESC) {
+        return cs_report_error("invalid device descriptor");
+    }
+    DEV(dev)->sticky_errors &= ~mask;
+    return 0;
+}
+
+int cs_device_read32_ex(cs_device_t dev, unsigned int off, uint32_t *value,
+                        unsigned int flags)
+{
+    return _cs_read32_ex((struct cs_device *)dev, off, value, flags);
+}
+
+int cs_device_write32_ex(cs_device_t dev, unsigned int off, uint32_t value,
+                         unsigned int flags)
+{
+    struct cs_device *d = (struct cs_device *)dev;
+    if (cs_check_register_quiet(d, off, 4, flags & CS_ACCESS_QUIET) < 0) {
+        return -1;
+    }
+    if (_cs_unlock_ex(d, flags) < 0) {
+        return -1;
+    }
+    return _cs_write32_ex(d, off, value, flags);
+}
+
+int cs_device_read64_ex(cs_device_t dev, unsigned int off, uint64_t *value,
+                        unsigned int flags)
+{
+    return _cs_read64_ex((struct cs_device *)dev, off, value, flags);
+}
+
+int cs_device_write64_ex(cs_device_t dev, unsigned int off, uint64_t value,
+                         unsigned int flags)
+{
+    struct cs_device *d = (struct cs_device *)dev;
+    if (cs_check_register_quiet(d, off, 8, flags & CS_ACCESS_QUIET) < 0) {
+        return -1;
+    }
+    if (_cs_unlock_ex(d, flags) < 0) {
+        return -1;
+    }
+    return _cs_write64_ex(d, off, value, flags);
+}
+
 uint32_t cs_device_read32(cs_device_t dev, unsigned int off)
 {
-    return _cs_read32(DEV(dev), off);
+    uint32_t value;
+    cs_device_read32_ex(dev, off, &value, CS_ACCESS_DEFAULT);
+    return value;
 }
 
 #if CSAL_LEGACY32
@@ -34,20 +104,31 @@ uint32_t cs_device_read(cs_device_t dev, unsigned int off)
 
 uint64_t cs_device_read32x2(cs_device_t dev, unsigned int hioff, unsigned int looff)
 {
-    return ((uint64_t)cs_device_read32(dev, hioff) << 32) |
-           cs_device_read32(dev, looff);
+    struct cs_device *d = (struct cs_device *)dev;
+    uint32_t hi, lo;
+    if (cs_check_register(d, hioff, 4) < 0 ||
+        cs_check_register(d, looff, 4) < 0) {
+        return 0;
+    }
+    if (_cs_read32_ex(d, hioff, &hi, CS_ACCESS_DEFAULT) < 0) {
+        return 0;
+    }
+    if (_cs_read32_ex(d, looff, &lo, CS_ACCESS_DEFAULT) < 0) {
+        return 0;
+    }
+    return ((uint64_t)hi << 32) | lo;
 }
 
 uint64_t cs_device_read64(cs_device_t dev, unsigned int off)
 {
-    return _cs_read64(DEV(dev), off);
+    uint64_t value;
+    cs_device_read64_ex(dev, off, &value, CS_ACCESS_DEFAULT);
+    return value;
 }
 
 int cs_device_write32(cs_device_t dev, unsigned int off, uint32_t data)
 {
-    /* Unlock the device if it is locked */
-    _cs_unlock(DEV(dev));
-    return _cs_write32(DEV(dev), off, data);
+    return cs_device_write32_ex(dev, off, data, CS_ACCESS_DEFAULT);
 }
 
 #if CSAL_LEGACY32
@@ -59,15 +140,12 @@ int cs_device_write(cs_device_t dev, unsigned int off, uint32_t data)
 
 int cs_device_write64(cs_device_t dev, unsigned int off, uint64_t data)
 {
-    _cs_unlock(DEV(dev));
-    return _cs_write64(DEV(dev), off, data);
+    return cs_device_write64_ex(dev, off, data, CS_ACCESS_DEFAULT);
 }
 
 int cs_device_write32_only(cs_device_t dev, unsigned int off, uint32_t data)
 {
-    /* Unlock the device if it is locked */
-    _cs_unlock(DEV(dev));
-    return _cs_write32_wo(DEV(dev), off, data);
+    return cs_device_write32_ex(dev, off, data, CS_ACCESS_WO);
 }
 
 #if CSAL_LEGACY32
@@ -80,6 +158,9 @@ int cs_device_write_only(cs_device_t dev, unsigned int off, uint32_t data)
 int cs_device_write32_masked(cs_device_t dev, unsigned int offset,
                              uint32_t data, uint32_t bitmask)
 {
+    if (cs_check_register((struct cs_device *)dev, offset, 4) < 0) {
+        return -1;
+    }
     /* Unlock the device if it is locked */
     _cs_unlock(DEV(dev));
     return _cs_write32_mask(DEV(dev), offset, bitmask, data);
@@ -96,6 +177,9 @@ int cs_device_write_masked(cs_device_t dev, unsigned int offset,
 
 int cs_device_set32(cs_device_t dev, unsigned int off, uint32_t bits)
 {
+    if (cs_check_register((struct cs_device *)dev, off, 4) < 0) {
+        return -1;
+    }
     _cs_unlock(DEV(dev));
     return _cs_set32(DEV(dev), off, bits);
 }
@@ -109,6 +193,9 @@ int cs_device_set(cs_device_t dev, unsigned int off, uint32_t bits)
 
 int cs_device_clear32(cs_device_t dev, unsigned int off, uint32_t bits)
 {
+    if (cs_check_register((struct cs_device *)dev, off, 4) < 0) {
+        return -1;
+    }
     _cs_unlock(DEV(dev));
     return _cs_clear32(DEV(dev), off, bits);
 }
@@ -124,7 +211,13 @@ int cs_device_wait32(cs_device_t dev, unsigned int offset,
                      uint32_t bit_mask, cs_reg_waitbits_op_t operation,
                      uint32_t pattern, uint32_t *p_last_val)
 {
-    assert((operation >= CS_REG_WAITBITS_ALL_1) && (operation < CS_REG_WAITBITS_END));
+    if (cs_check_register((struct cs_device *)dev, offset, 4) < 0) {
+        return -1;
+    }
+    if (operation < CS_REG_WAITBITS_ALL_1 || operation >= CS_REG_WAITBITS_END) {
+        DEV(dev)->sticky_errors |= CS_DEVICE_ERROR_ARGUMENT;
+        return cs_report_device_error(DEV(dev), "invalid wait operation");
+    }
     _cs_unlock(DEV(dev));
 
     return _cs_waitbits32(DEV(dev), offset, bit_mask, operation, pattern,
@@ -141,10 +234,13 @@ int cs_device_wait(cs_device_t dev, unsigned int offset,
 }
 #endif
 
-void cs_device_set_wait_repeats(int n_wait_repeat_count)
+int cs_device_set_wait_repeats(int n_wait_repeat_count)
 {
-    assert(n_wait_repeat_count >= 1);
+    if (n_wait_repeat_count < 1) {
+        return cs_report_error("invalid wait repeat count");
+    }
     _cs_set_wait_iterations(n_wait_repeat_count);
+    return 0;
 }
 
 cs_physaddr_t cs_device_address(cs_device_t dev)

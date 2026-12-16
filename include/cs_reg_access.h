@@ -31,6 +31,127 @@ extern "C" {
  * @{
  */
 
+/** Register access flags. Combine flags with bitwise OR.
+ * Unrecognized bits are passed through to the access helpers.
+ */
+#define CS_ACCESS_DEFAULT 0x00u /**< Inherit device/global diagnostic policy. */
+#define CS_ACCESS_QUIET   0x01u /**< Suppress output, including during unlock. */
+#define CS_ACCESS_WO      0x02u /**< Never read back the written register. */
+#define CS_ACCESS_CHECKED 0x04u /**< Request readback; WO takes precedence. */
+
+/** Read a 32-bit register with explicit access flags.
+ * The device must be valid and value must point to writable storage.
+ * No unlock is performed. Detected failures return zero through value and
+ * latch an error. QUIET also suppresses diagnostics from indirect MEM-AP
+ * accesses without changing the MEM-AP's device policy. Remote devmemd access
+ * still uses system calls; MMIO processor faults are not caught.
+ *
+ * \param dev device descriptor
+ * \param off register offset in bytes, aligned to 4 bytes
+ * \param value valid address receiving register data
+ * \param flags access flags, passed through to the internal helpers
+ * \return 0 on success, -1 on failure.
+ */
+int cs_device_read32_ex(cs_device_t dev, unsigned int off, uint32_t *value,
+                        unsigned int flags);
+
+/** Read a 64-bit register with explicit access flags.
+ * The requirements and behavior of cs_device_read32_ex() apply.
+ *
+ * \param dev device descriptor
+ * \param off register offset in bytes, aligned to 8 bytes
+ * \param value valid address receiving register data
+ * \param flags access flags, passed through to the internal helpers
+ * \return 0 on success, -1 on failure.
+ */
+int cs_device_read64_ex(cs_device_t dev, unsigned int off, uint64_t *value,
+                        unsigned int flags);
+
+/** Write a 32-bit register with explicit access flags.
+ * Unlocks the device if needed, then writes the register. Flags apply to the
+ * entire operation, including unlock and indirect MEM-AP accesses. CHECKED
+ * requests readback even if diagnostic checking is disabled; WO overrides
+ * CHECKED and inherited checking for the written register. QUIET suppresses
+ * output while preserving checks, return values, counters and sticky bits.
+ * Readback mismatches return -1 and latch CS_DEVICE_ERROR_READBACK without
+ * incrementing API error counters. A mismatch alone need not imply failure
+ * of the hardware operation. The device must be valid.
+ *
+ * \param dev device descriptor
+ * \param off register offset in bytes, aligned to 4 bytes
+ * \param value value to write
+ * \param flags access flags, passed through to the internal helpers
+ * \return 0 on success, -1 on validation, unlock, access or readback failure.
+ */
+int cs_device_write32_ex(cs_device_t dev, unsigned int off, uint32_t value,
+                         unsigned int flags);
+
+/** Write a 64-bit register with explicit access flags.
+ * The requirements and behavior of cs_device_write32_ex() apply.
+ *
+ * \param dev device descriptor
+ * \param off register offset in bytes, aligned to 8 bytes
+ * \param value value to write
+ * \param flags access flags, passed through to the internal helpers
+ * \return 0 on success, -1 on validation, unlock, access or readback failure.
+ */
+int cs_device_write64_ex(cs_device_t dev, unsigned int off, uint64_t value,
+                         unsigned int flags);
+
+/** Sticky device error categories. Successful operations do not clear errors. */
+#define CS_DEVICE_ERROR_API       0x01u
+#define CS_DEVICE_ERROR_ARGUMENT  0x02u
+#define CS_DEVICE_ERROR_MAPPING   0x04u
+#define CS_DEVICE_ERROR_TIMEOUT   0x08u
+/** Diagnostic readback mismatch; does not increment API error counters.
+ * Hardware register semantics or an unimplemented function can legitimately
+ * cause a mismatch; this bit alone does not imply an operational failure.
+ */
+#define CS_DEVICE_ERROR_READBACK  0x10u
+/** Lock status indicates failure to lock or unlock the device. */
+#define CS_DEVICE_ERROR_LOCK      0x20u
+/** Select all sticky errors, including any categories added in the future. */
+#define CS_DEVICE_ERROR_ALL       (~0u)
+
+/** Exchange the per-device diagnostic suppression override.
+ * Nonzero quiet suppresses diagnostics during generic register accesses,
+ * including error messages,
+ * regardless of global tracing settings. Validation, checking, counters and
+ * sticky indications remain active. Save the returned value and pass it back
+ * to restore the previous override after a sequence of accesses.
+ *
+ * Internal MEM-AP accesses inherit suppression for this operation only;
+ * the MEM-AP device's override and explicit user accesses are unaffected.
+ * Callers must serialize changes and accesses to the target device.
+ * For valid descriptors and established local MMIO mappings, these accesses
+ * do not invoke diagnostic output or assertions. This provides no system-call
+ * guarantee for remote devmemd accesses.
+ * The device must be a valid, previously initialized descriptor.
+ *
+ * \param dev device descriptor
+ * \param quiet nonzero to suppress output, zero to restore normal diagnostics
+ * \return previous override (0 or 1), or -1 for a null descriptor.
+ */
+int cs_device_diag_quiet(cs_device_t dev, int quiet);
+
+/** Return latched errors. Invalid descriptors report a global API error.
+ * Errors are observational: they do not disable subsequent operations.
+ * As with device accesses, callers must serialize access to this state.
+ */
+unsigned int cs_device_error_mask(cs_device_t dev);
+
+/** Clear the sticky error bits selected by mask (bits set to 1).
+ * Bits not selected by mask remain unchanged; a zero mask does nothing.
+ * Pass CS_DEVICE_ERROR_ALL to clear all sticky errors, for example:
+ * cs_device_clear_errors(dev, CS_DEVICE_ERROR_ALL).
+ * This does not reset diagnostic error counters.
+ * \param dev device descriptor
+ * \param mask sticky bits to clear; CS_DEVICE_ERROR_ALL selects all bits.
+ *
+ * \return 0 on success, -1 on failure.
+ */
+int cs_device_clear_errors(cs_device_t dev, unsigned int mask);
+
 /** Physical address for device.  
  *  This will be zero for a non-mapped replicator.
  *
@@ -51,6 +172,9 @@ cs_physaddr_t cs_device_address(cs_device_t dev);
 unsigned short cs_device_part_number(cs_device_t dev);
 
 /** Read a 32-bit value from a device register
+  * Detected failures return zero and latch an error. This does not catch
+  * processor faults during MMIO. Inspect the error mask after a logical
+  * operation; zero is also valid register data.
   *   \param dev     device descriptor
   *   \param offset  register address offset, in bytes
   *   \return        Value in the register.
@@ -226,9 +350,10 @@ void cs_device_instruction_barrier(cs_device_t dev);
  *
  *   Library default is 32.
  *
- *   \param n_wait_repeat_count  number of times a register will be checked for bit value
+ *   \param n_wait_repeat_count  number of times a register will be checked for bit value (at least 1)
+ *   \return 0 on success, -1 for an invalid count; the previous count is retained.
  */
-void cs_device_set_wait_repeats(int n_wait_repeat_count);
+int cs_device_set_wait_repeats(int n_wait_repeat_count);
 
 
 /**

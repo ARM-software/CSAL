@@ -206,7 +206,7 @@ int cs_cti_clear_active_channel(cs_device_t cti, unsigned int channel)
     }
 
     _cs_unlock(d);
-    return _cs_set32(d, CS_CTIAPPCLEAR, (0x1U << channel));
+    return _cs_write32_wo(d, CS_CTIAPPCLEAR, (0x1U << channel));
 }
 
 int cs_cti_clear_all_active_channels(cs_device_t cti)
@@ -218,7 +218,7 @@ int cs_cti_clear_all_active_channels(cs_device_t cti)
 
     _cs_unlock(d);
     clear_mask = ((0x1U << d->v.cti.n_channels) - 1);
-    return _cs_set32(d, CS_CTIAPPCLEAR, clear_mask);
+    return _cs_write32_wo(d, CS_CTIAPPCLEAR, clear_mask);
 }
 
 unsigned int cs_cti_trigin_status(cs_device_t cti)

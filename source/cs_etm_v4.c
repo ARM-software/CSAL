@@ -586,7 +586,7 @@ int _cs_etm_v4_enable_programming(struct cs_device *d)
     if (rc == 0) {
         regval = _cs_read32(d, CS_ETMv4_OSLSR);
         if (regval & 0x2) /* OS locked */
-            rc = _cs_write32(d, CS_ETMv4_OSLAR, 0);
+            rc = _cs_write32_wo(d, CS_ETMv4_OSLAR, 0);
     }
 
     if (rc == 0) {

@@ -49,7 +49,9 @@ int cs_init(void)
         G.mem_fd = fd;
     }
 #else
-    devmemd_init();
+    if (devmemd_init() < 0) {
+        return cs_report_error("cannot initialize devmemd connection");
+    }
 #endif
 #endif /* UNIX_USERSPACE */
     G.init_called = 1;
@@ -117,16 +119,22 @@ int cs_diag_set_fd(FILE *fd)
 
 
 #ifdef CSAL_MEMAP
-void cs_set_default_memap(cs_device_t dev)
+int cs_set_default_memap(cs_device_t dev)
 {
     if (dev) {
-        assert(cs_device_has_class(dev, CS_DEVCLASS_MEMAP));
+        if (!cs_device_has_class(dev, CS_DEVCLASS_MEMAP)) {
+            DEV(dev)->sticky_errors |= CS_DEVICE_ERROR_ARGUMENT;
+            return cs_report_device_error(DEV(dev), "device is not a MEM-AP");
+        }
         if (DTRACEG) {
             diagf("!Set default MEM-AP\n");
         }
-        _cs_claim(DEV(dev));
+        if (_cs_claim(DEV(dev)) < 0) {
+            return -1;
+        }
     }
     G.memap_default = dev;
+    return 0;
 }
 #endif
 

@@ -21,6 +21,6 @@
 #define _included_cs_lib_version_h
 
 #define CS_LIB_VERSION_MAJ 0x03
-#define CS_LIB_VERSION_MIN 0x05
+#define CS_LIB_VERSION_MIN 0x06
 
 #endif /* included */

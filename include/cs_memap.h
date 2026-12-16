@@ -125,8 +125,10 @@ cs_physaddr_t cs_memap_read_TAR(cs_device_t device);
  * Invalidate the cached copy of the Transfer Address Register.
  *
  * \param device  the MEM-AP device
+ *
+ * \return 0 on success, -1 on failure.
  */
-void cs_memap_invalidate_TAR(cs_device_t device);
+int cs_memap_invalidate_TAR(cs_device_t device);
 
 /** @} */
 

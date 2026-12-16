@@ -23,23 +23,27 @@
 #include "cs_access_cmnfns.h"
 #include "cs_memap.h"
 
-static int cs_memap_set_access_size_bytes(struct cs_device *d, unsigned int size)
+static int cs_memap_set_access_size_bytes(struct cs_device *d, unsigned int size, unsigned int flags)
 {
     uint32_t csw, ncsw, csw_size;
 
-    assert(size == 4 || size == 8);
+    if (size != 4 && size != 8) {
+        return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET, "invalid MEM-AP transfer size");
+    }
     if (size == 8 && !d->v.memap.data_64bit) {
-        return cs_report_device_error(d, "MEM-AP does not support 64-bit transfers");
+        return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET, "MEM-AP does not support 64-bit transfers");
     }
     if (d->v.memap.access_size_valid && d->v.memap.current_access_size == size) {
         return 0;
     }
 
     csw_size = size == 8 ? CS_MEMAP_CSW_SIZE_64 : CS_MEMAP_CSW_SIZE_32;
-    csw = _cs_read32(d, CS_MEMAP_CSW);
+    if (_cs_read32_ex(d, CS_MEMAP_CSW, &csw, flags) < 0) {
+        return -1;
+    }
     ncsw = (csw & ~CS_MEMAP_CSW_SIZE_MASK) | csw_size;
     if (ncsw != csw) {
-        int rc = _cs_write32(d, CS_MEMAP_CSW, ncsw);
+        int rc = _cs_write32_ex(d, CS_MEMAP_CSW, ncsw, flags & ~CS_ACCESS_WO);
         if (rc) {
             d->v.memap.access_size_valid = 0;
             return rc;
@@ -111,24 +115,23 @@ static int cs_memap_set_security_state_raw(struct cs_device *d, cs_security_t st
  *
  * Note: this deals with 32-bit and 64-bit aligned accesses only.
  */
+static int cs_memap_write_TAR_access(struct cs_device *d, cs_physaddr_t addr, unsigned int flags);
+
 static int cs_memap_prepare(struct cs_device *d, cs_physaddr_t addr,
-                             unsigned int access_size, unsigned int *p_reg)
+                             unsigned int access_size, unsigned int *p_reg, unsigned int flags)
 {
     cs_physaddr_t base;
     unsigned int reg;
     int rc;
 
     if ((addr & (access_size - 1)) != 0) {
-        return cs_report_device_error(d,
+        return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET,
                                       "unaligned MEM-AP %u-bit access at %" CS_PHYSFMT,
                                       access_size * 8, addr);
     }
-    rc = cs_memap_set_access_size_bytes(d, access_size);
+    rc = cs_memap_set_access_size_bytes(d, access_size, flags);
     if (rc) {
         return rc;
-    }
-    if (0 && DTRACE(d)) {
-        diagf("!MEM-AP 0x%lx\n", (unsigned long)addr);
     }
     if (d->v.memap.DAR_present) {
         /* Use one of the 256 Direct Access Registers */
@@ -140,7 +143,7 @@ static int cs_memap_prepare(struct cs_device *d, cs_physaddr_t addr,
         reg = CS_MEMAP_BD0 + (addr - base);
     }
     if (!d->v.memap.TAR_valid || d->v.memap.cached_TAR != base) {
-        rc = cs_memap_write_TAR(d, base);
+        rc = cs_memap_write_TAR_access(d, base, flags);
         if (rc) {
             return rc;
         }
@@ -158,86 +161,110 @@ int cs_memap_set_security_state(cs_device_t dev, cs_security_t state)
 }
 
 
-void cs_memap_invalidate_TAR(cs_device_t dev)
+int cs_memap_invalidate_TAR(cs_device_t dev)
 {
-    struct cs_device *d = DEV(dev);
+    struct cs_device *d = (struct cs_device *)dev;
+    if (d == NULL) {
+        return cs_report_error("invalid MEM-AP descriptor");
+    }
+    if (!(d->devclass & CS_DEVCLASS_MEMAP)) {
+        d->sticky_errors |= CS_DEVICE_ERROR_ARGUMENT;
+        return cs_report_device_error(d, "device is not a MEM-AP");
+    }
     d->v.memap.TAR_valid = 0;
+    return 0;
 }
 
 
 /*
  * Read from a memory location, via a MEM-AP.
  */
-uint32_t cs_memap_read32(cs_device_t dev, cs_physaddr_t addr)
+int _cs_memap_read32(struct cs_device *d, cs_physaddr_t addr, uint32_t *value,
+               unsigned int flags)
 {
-    struct cs_device *d = DEV(dev);
     unsigned int reg;
-    if (cs_memap_prepare(d, addr, 4, &reg)) {
-        return 0;
+    *value = 0;
+    if (cs_memap_prepare(d, addr, 4, &reg, flags) < 0) {
+        return -1;
     }
-    return _cs_read32(d, reg);
+    return _cs_read32_ex(d, reg, value, flags);
 }
 
+uint32_t cs_memap_read32(cs_device_t dev, cs_physaddr_t addr)
+{
+    uint32_t value;
+    _cs_memap_read32(DEV(dev), addr, &value, CS_ACCESS_DEFAULT);
+    return value;
+}
+
+int _cs_memap_write32(struct cs_device *d, cs_physaddr_t addr, uint32_t data,
+               unsigned int flags)
+{
+    unsigned int reg;
+    if (cs_memap_prepare(d, addr, 4, &reg, flags) < 0) {
+        return -1;
+    }
+    return _cs_write32_ex(d, reg, data, flags);
+}
+
+int cs_memap_write32(cs_device_t dev, cs_physaddr_t addr, uint32_t data)
+{
+    return _cs_memap_write32(DEV(dev), addr, data, CS_ACCESS_DEFAULT);
+}
+
+int _cs_memap_read64(struct cs_device *d, cs_physaddr_t addr, uint64_t *value,
+               unsigned int flags)
+{
+    unsigned int reg;
+    *value = 0;
+    if ((addr & 7) != 0) {
+        return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET, "unaligned MEM-AP 64-bit access");
+    }
+    if (!d->v.memap.data_64bit) {
+        uint32_t lo, hi;
+        if (_cs_memap_read32(d, addr, &lo, flags) < 0 ||
+            _cs_memap_read32(d, addr + 4, &hi, flags) < 0) {
+            return -1;
+        }
+        *value = ((uint64_t)hi << 32) | lo;
+        return 0;
+    }
+    if (cs_memap_prepare(d, addr, 8, &reg, flags) < 0) {
+        return -1;
+    }
+    return _cs_read64_ex(d, reg, value, flags);
+}
 
 uint64_t cs_memap_read64(cs_device_t dev, cs_physaddr_t addr)
 {
-    struct cs_device *d = DEV(dev);
+    uint64_t value;
+    _cs_memap_read64(DEV(dev), addr, &value, CS_ACCESS_DEFAULT);
+    return value;
+}
+
+int _cs_memap_write64(struct cs_device *d, cs_physaddr_t addr, uint64_t data,
+               unsigned int flags)
+{
+    unsigned int reg;
     if ((addr & 7) != 0) {
-        cs_report_device_error(d, "unaligned MEM-AP 64-bit access at %" CS_PHYSFMT,
-                               addr);
-        return 0;
+        return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET, "unaligned MEM-AP 64-bit access");
     }
     if (!d->v.memap.data_64bit) {
-        uint32_t lo = cs_memap_read32(dev, addr);
-        uint32_t hi = cs_memap_read32(dev, addr + 4);
-        return ((uint64_t)hi << 32) | lo;
-    } else {
-        unsigned int reg;
-        if (cs_memap_prepare(d, addr, 8, &reg)) {
-            return 0;
+        if (_cs_memap_write32(d, addr, (uint32_t)data, flags) < 0) {
+            return -1;
         }
-        return _cs_read64(d, reg);
+        return _cs_memap_write32(d, addr + 4, (uint32_t)(data >> 32), flags);
     }
-}
-
-
-/*
- * Write data to a memory location, via a MEM-AP.
- */
-int cs_memap_write32(cs_device_t dev, cs_physaddr_t addr, uint32_t data)
-{
-    struct cs_device *d = DEV(dev);
-    unsigned int reg;
-    if (cs_memap_prepare(d, addr, 4, &reg)) {
+    if (cs_memap_prepare(d, addr, 8, &reg, flags) < 0) {
         return -1;
     }
-    return _cs_write32(d, reg, data);
+    return _cs_write64_ex(d, reg, data, flags);
 }
-
 
 int cs_memap_write64(cs_device_t dev, cs_physaddr_t addr, uint64_t data)
 {
-    struct cs_device *d = DEV(dev);
-    unsigned int reg;
-
-    if ((addr & 7) != 0) {
-        return cs_report_device_error(d,
-                                      "unaligned MEM-AP 64-bit access at %" CS_PHYSFMT,
-                                      addr);
-    }
-    if (!d->v.memap.data_64bit) {
-        int rc = cs_memap_write32(dev, addr, (uint32_t)data);
-        if (rc) {
-            return rc;
-        }
-        return cs_memap_write32(dev, addr + 4, (uint32_t)(data >> 32));
-    }
-    if (cs_memap_prepare(d, addr, 8, &reg)) {
-        return -1;
-    }
-    return _cs_write64(d, reg, data);
+    return _cs_memap_write64(DEV(dev), addr, data, CS_ACCESS_DEFAULT);
 }
-
 
 /*
  * Get the current value of the TAR
@@ -258,24 +285,23 @@ cs_physaddr_t cs_memap_read_TAR(cs_device_t dev)
 /*
  * Set the current value of the TAR
  */
-int cs_memap_write_TAR(cs_device_t dev, cs_physaddr_t addr)
+static int cs_memap_write_TAR_access(struct cs_device *d, cs_physaddr_t addr, unsigned int flags)
 {
     int rc;
-    struct cs_device *d = DEV(dev);
 #ifdef LPAE
     if (!d->v.memap.memap_LPAE && (addr >> 32) != 0) {
-        return cs_report_device_error(d,
+        return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET,
                                       "MEM-AP does not support address %" CS_PHYSFMT,
                                       addr);
     }
 #endif
-    rc = _cs_write32(d, CS_MEMAP_TAR, addr);
+    rc = _cs_write32_ex(d, CS_MEMAP_TAR, addr, flags & ~CS_ACCESS_WO);
     if (rc) {
         return rc;
     }
 #ifdef LPAE
     if (d->v.memap.memap_LPAE) {
-        rc = _cs_write32(d, CS_MEMAP_TARHI, (addr >> 32));
+        rc = _cs_write32_ex(d, CS_MEMAP_TARHI, (addr >> 32), flags & ~CS_ACCESS_WO);
         if (rc) {
             d->v.memap.TAR_valid = 0;
             return rc;
@@ -288,6 +314,12 @@ int cs_memap_write_TAR(cs_device_t dev, cs_physaddr_t addr)
 }
 
 
+int cs_memap_write_TAR(cs_device_t dev, cs_physaddr_t addr)
+{
+    return cs_memap_write_TAR_access(DEV(dev), addr, CS_ACCESS_DEFAULT);
+}
+
+
 /*
  * Check for, and optionally reset, a transfer error
  */
@@ -297,7 +329,7 @@ int cs_memap_check_error(cs_device_t dev, int reset)
     uint32_t trr = _cs_read32(d, CS_MEMAP_TRR);
     int error_logged = (trr & CS_MEMAP_TRR_ERR);
     if (reset && error_logged) {
-        _cs_write32(d, CS_MEMAP_TRR, CS_MEMAP_TRR_ERR); /* write the flag to clear it */
+        _cs_write32_wo(d, CS_MEMAP_TRR, CS_MEMAP_TRR_ERR); /* write the flag to clear it */
     }
     return error_logged;
 }

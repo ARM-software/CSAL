@@ -33,6 +33,7 @@ extern "C" {
 #include "cs_stm_types.h"
 #include "cs_ts_gen.h"
 #include "cs_memap.h"
+#include "cs_reg_access.h"
 
 #include "csregisters.h"
 
@@ -52,7 +53,7 @@ extern "C" {
 #endif
 #if defined(UNIX_KERNEL)
 #include <linux/string.h>
-#define assert(x) BUG_ON(x)
+#define assert(x) BUG_ON(!(x))
 #endif
 #include <stddef.h>
 #include <stdarg.h>
@@ -141,6 +142,8 @@ struct cs_device {
     cs_diag_level_t diag_tracing; /**< Diagnostic messages for actions on this device */
 #endif                            /* DIAG */
     unsigned int n_api_errors;
+    unsigned int sticky_errors;
+    unsigned int diag_quiet;
 
     /* Trace bus topology */
     unsigned int n_in_ports;
@@ -320,7 +323,7 @@ static inline struct cs_device *cs_get_device_struct(cs_device_t dev)
  */
 
 #ifdef DIAG
-#define DTRACE(d) ((d)->diag_tracing | (d)->glob->diag_tracing_default)
+#define DTRACE(d) ((d)->diag_quiet ? 0 : ((d)->diag_tracing | (d)->glob->diag_tracing_default))
 #define DTRACEG (G.diag_tracing_default)
 #else /* !DIAG */
 #define DTRACE(d) 0
@@ -394,14 +397,40 @@ typedef int check_mmap_offset_is_big_enough[1 /
 /* data */
 extern struct cs_global G;
 
+/* Quiet arguments suppress output for one access, in addition to the device's
+ * own override. They never change the device state and must be passed through
+ * all indirect accesses. Checks and error recording remain active.
+ * Device diagnostics skip argument evaluation when suppressed.
+ */
+#define cs_device_diagf_quiet(d, quiet, ...) \
+    do { \
+        if (!(quiet) && !(d)->diag_quiet) { \
+            diagf(__VA_ARGS__); \
+        } \
+    } while (0)
+#define cs_device_diagf(d, ...) cs_device_diagf_quiet(d, 0, __VA_ARGS__)
+#define cs_report_device_error(d, ...) cs_report_device_error_quiet(d, 0, __VA_ARGS__)
+extern int cs_report_device_error_quiet(struct cs_device *d, int quiet, char const *fmt,
+    ...);
+extern int cs_check_register_quiet(struct cs_device *d, unsigned int off,
+                             unsigned int width, int quiet);
+extern int _cs_memap_read32(struct cs_device *d, cs_physaddr_t addr,
+    uint32_t *value, unsigned int flags);
+extern int _cs_memap_write32(struct cs_device *d, cs_physaddr_t addr,
+    uint32_t data, unsigned int flags);
+extern int _cs_memap_read64(struct cs_device *d, cs_physaddr_t addr,
+    uint64_t *value, unsigned int flags);
+extern int _cs_memap_write64(struct cs_device *d, cs_physaddr_t addr,
+    uint64_t data, unsigned int flags);
+
 /* functions */
+extern int cs_check_register(struct cs_device *d, unsigned int off, unsigned int width);
 extern int cs_device_is_non_mmio(struct cs_device *d);
 extern int cs_device_is_funnel(struct cs_device *d);
 extern int cs_device_is_replicator(struct cs_device *d);
 extern char const *cs_device_type_name(struct cs_device *d);
 extern int cs_report_error(char const *fmt, ...);
-extern int cs_report_device_error(struct cs_device *d, char const *fmt,
-                                  ...);
+
 extern struct cs_device *cs_get_device_struct(cs_device_t dev);
 extern int cs_device_init(struct cs_device *d, cs_physaddr_t addr);
 extern struct cs_device *cs_device_new(cs_physaddr_t addr,
@@ -409,19 +438,35 @@ extern struct cs_device *cs_device_new(cs_physaddr_t addr,
 
 extern uint32_t volatile *_cs_get_register_address32(struct cs_device *d,
                                                      unsigned int off);
+/* Access flags are internal and propagate through indirect accesses.
+ * DEFAULT inherits device/global policy. QUIET affects output only. WO forbids
+ * write readback even when CHECKED or diagnostic checking is enabled; it has no effect
+ * on reads. CHECKED requests readback regardless of diagnostic policy.
+ * These flags never change device state or suppress validation.
+ */
+/* CS_ACCESS_* flags are declared in cs_reg_access.h. */
+
+/* Return 0 on success or -1 on failure. Reads initialize value to zero on
+ * failure; value must point to writable storage. Existing sticky indications
+ * do not affect the status of the current access.
+ */
+extern int _cs_read32_ex(struct cs_device *d, unsigned int off, uint32_t *value,
+                        unsigned int flags);
+extern int _cs_read64_ex(struct cs_device *d, unsigned int off, uint64_t *value,
+                        unsigned int flags);
+extern int _cs_write32_ex(struct cs_device *d, unsigned int off, uint32_t data,
+                         unsigned int flags);
+extern int _cs_write64_ex(struct cs_device *d, unsigned int off, uint64_t data,
+                         unsigned int flags);
+
+/* Existing shorthand helpers retain their signatures and default policy. */
 extern uint32_t _cs_read32(struct cs_device *d, unsigned int off);
 extern uint64_t _cs_read64(struct cs_device *d, unsigned int off);
+extern int _cs_write32(struct cs_device *d, unsigned int off, uint32_t data);
+extern int _cs_write64(struct cs_device *d, unsigned int off, uint64_t data);
+extern int _cs_write32_wo(struct cs_device *d, unsigned int off, uint32_t data);
+extern int _cs_write64_wo(struct cs_device *d, unsigned int off, uint64_t data);
 
-extern int _cs_write32_wo(struct cs_device *d, unsigned int off,
-                          uint32_t data);
-extern int _cs_write64_wo(struct cs_device *d, unsigned int off,
-                          uint64_t data);
-extern int _cs_write32_wo_traced(struct cs_device *d, unsigned int off,
-                                 uint32_t data, char const *oname);
-extern int _cs_write32_traced(struct cs_device *d, unsigned int off,
-                              uint32_t data, char const *oname);
-extern int _cs_write64_traced(struct cs_device *d, unsigned int off,
-                              uint64_t data, char const *oname);
 extern int _cs_write32_mask(struct cs_device *d, unsigned int off,
                             uint32_t mask, uint32_t data);
 extern int _cs_set32_mask(struct cs_device *d, unsigned int off,
@@ -457,11 +502,10 @@ extern int _cs_unclaim(struct cs_device *d);
 /* Unlock/lock device via the LAR (C5ACCE55) register. */
 extern int _cs_isunlocked(struct cs_device *d);
 extern int _cs_is_lockable(struct cs_device *d);
+extern int _cs_unlock_ex(struct cs_device *d, unsigned int flags);
 extern int _cs_unlock(struct cs_device *d);
 extern int _cs_lock(struct cs_device *d);
 
-#define _cs_write32(d, off, data) _cs_write32_traced(d, off, data, #off)
-#define _cs_write64(d, off, data) _cs_write64_traced(d, off, data, #off)
 
 /* Non API fns in cs_sw_stim.c */
 extern unsigned int cs_stm_get_ext_ports_size(struct cs_device *d);

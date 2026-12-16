@@ -252,7 +252,7 @@ int dump_kernel_memory(char const *fn, unsigned long start,
 }
 
 
-static void do_fetch_trace_etb(cs_device_t etb, char const *name,
+static int do_fetch_trace_etb(cs_device_t etb, char const *name,
                                char const *file_name)
 {
     int len, n;
@@ -269,12 +269,22 @@ static void do_fetch_trace_etb(cs_device_t etb, char const *name,
         printf("  Bytes to read in buffer: %d\n", len);
         printf("  Buffer has wrapped: %d\n", cs_buffer_has_wrapped(etb));
     }
+    if (len <= 0) {
+        return len == 0 ? 0 : -1;
+    }
     buf = (unsigned char *)malloc(len);
+    if (buf == NULL) {
+        return -1;
+    }
     n = cs_get_trace_data(etb, buf, len);
     if (n <= 0) {
         fprintf(stderr, "** failed to get trace, rc=%d\n", n);
+        free(buf);
+        return -1;
     } else if (n < len) {
         fprintf(stderr, "** got incomplete trace, %d < %d\n", n, len);
+        free(buf);
+        return -1;
     } else {
         FILE *fd;
         int i;
@@ -297,11 +307,21 @@ static void do_fetch_trace_etb(cs_device_t etb, char const *name,
         fd = fopen(file_name, "wb");
         if (!fd) {
             perror("can't open trace output");
+            free(buf);
+            return -1;
         } else {
-            fwrite(buf, n, 1, fd);
-            fclose(fd);
+            int failed = fwrite(buf, n, 1, fd) != 1;
+            if (fclose(fd) != 0) {
+                failed = 1;
+            }
+            if (failed) {
+                free(buf);
+                return -1;
+            }
         }
     }
+    free(buf);
+    return 0;
 }
 
 /********************** API functions *****************************/
@@ -460,16 +480,22 @@ int do_dump_config(const struct board *board,
 }
 
 
-void do_fetch_trace(const struct cs_devices_t *devices, int do_dump_swstim)
+int do_fetch_trace(const struct cs_devices_t *devices, int do_dump_swstim)
 {
+    int status = 0;
+    if (devices == NULL) {
+        return -1;
+    }
     if (devices->etb != NULL) {
-        do_fetch_trace_etb(devices->etb, "core", "cstrace.bin");
+        status = do_fetch_trace_etb(devices->etb, "core", "cstrace.bin");
     }
     if ((devices->itm_etb != NULL) && (do_dump_swstim != 0)) {
-        do_fetch_trace_etb(devices->itm_etb, "ITM/STM", "cstraceitm.bin");
+        if (do_fetch_trace_etb(devices->itm_etb, "ITM/STM", "cstraceitm.bin") < 0) {
+            status = -1;
+        }
     }
+    return status;
 }
-
 
 void set_kernel_trace_dump_range(unsigned long start, unsigned long end)
 {

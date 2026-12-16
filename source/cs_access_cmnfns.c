@@ -123,12 +123,16 @@ int cs_report_error(char const *fmt, ...)
     return -1;
 }
 
-int cs_report_device_error(struct cs_device *d, char const *fmt, ...)
+int cs_report_device_error_quiet(struct cs_device *d, int quiet, char const *fmt, ...)
 {
     va_list args;
     char err_mesg[100];
+    d->sticky_errors |= CS_DEVICE_ERROR_API;
     ++d->n_api_errors;
     ++G.n_api_errors;
+    if (quiet || d->diag_quiet) {
+        return -1;
+    }
     va_start(args, fmt);
     vsnprintf(err_mesg, sizeof err_mesg, fmt, args);
     va_end(args);
@@ -211,11 +215,42 @@ struct cs_device *cs_device_new(cs_physaddr_t addr,
  *
  * This is not used with MEM-AP and/or devmemd.
  */
+int cs_check_register_quiet(struct cs_device *d, unsigned int off,
+                             unsigned int width, int quiet)
+{
+    if (d == NULL) {
+        return cs_report_error("invalid device descriptor");
+    }
+    if ((off & (width - 1)) != 0 || off > 4096 - width) {
+        d->sticky_errors |= CS_DEVICE_ERROR_ARGUMENT;
+        return cs_report_device_error_quiet(d, quiet, "invalid register offset %X", off);
+    }
+    return 0;
+}
+
+int cs_check_register(struct cs_device *d, unsigned int off,
+                             unsigned int width)
+{
+    return cs_check_register_quiet(d, off, width, 0);
+}
+
+#ifndef USE_DEVMEMD
+static int cs_check_mapping_quiet(struct cs_device *d, int quiet)
+{
+    if (d->local_addr == NULL) {
+        d->sticky_errors |= CS_DEVICE_ERROR_MAPPING;
+        return cs_report_device_error_quiet(d, quiet, "device has no local mapping");
+    }
+    return 0;
+}
+#endif
+
 uint32_t volatile *_cs_get_register_address32(struct cs_device *d,
                                             unsigned int off)
 {
-    assert((off & 3) == 0); /* For 64-bit registers this check should be stronger */
-    assert(off < 4096);
+    if (cs_check_register(d, off, 4) < 0) {
+        return NULL;
+    }
 #ifdef CSAL_MEMAP
     /* If this device is accessed via a MEM-AP, its registers aren't directly
        accessible in our address space. Now, if we were guaranteed to be polling
@@ -228,7 +263,9 @@ uint32_t volatile *_cs_get_register_address32(struct cs_device *d,
     }
 #endif
 #ifndef USE_DEVMEMD
-    assert(d->local_addr != NULL);
+    if (cs_check_mapping_quiet(d, 0) < 0) {
+        return NULL;
+    }
     return (uint32_t volatile *)(d->local_addr + off);
 #else
     (void)off;
@@ -238,183 +275,257 @@ uint32_t volatile *_cs_get_register_address32(struct cs_device *d,
 }
 
 
-uint32_t _cs_read32(struct cs_device *d, unsigned int off)
+int _cs_read32_ex(struct cs_device *d, unsigned int off, uint32_t *value,
+               unsigned int flags)
 {
     uint32_t data;
-    assert((off & 3) == 0);
-    assert(off < 4096);
+    *value = 0;
+    if (cs_check_register_quiet(d, off, 4, flags & CS_ACCESS_QUIET) < 0) {
+        return -1;
+    }
 #ifdef CSAL_MEMAP
     if (d->memap) {
-        data = cs_memap_read32(d->memap, d->phys_addr + off);
+        unsigned int inherited = flags | (d->diag_quiet ? CS_ACCESS_QUIET : CS_ACCESS_DEFAULT);
+        if (_cs_memap_read32((struct cs_device *)d->memap, d->phys_addr + off, &data, inherited) < 0) {
+            return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET,
+                                                "MEM-AP read failed");
+        }
         goto done;
     }
 #endif
 #ifndef USE_DEVMEMD
-    assert(d->local_addr != NULL);
+    if (cs_check_mapping_quiet(d, flags & CS_ACCESS_QUIET) < 0) {
+        return -1;
+    }
     data = *(uint32_t volatile const *)(d->local_addr + off);
 #else
-    data = devmemd_read32(d->phys_addr + off);
+    if (devmemd_read32_checked(d->phys_addr + off, &data) < 0) {
+        return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET,
+                                            "devmemd read failed");
+    }
 #endif
 #ifdef CSAL_MEMAP
 done:
 #endif
     if (DTRACE(d) >= DIAG_TRACE_REGISTERS) {
-        diagf("!%" CS_PHYSFMT ": read %03X = %08X\n",
-              d->phys_addr, off, data);
+        cs_device_diagf_quiet(d, flags & CS_ACCESS_QUIET,
+                             "!%" CS_PHYSFMT ": read %03X = %08" PRIX32 "\n",
+                             d->phys_addr, off, data);
     }
-    return data;
+    *value = data;
+    return 0;
+}
+
+int _cs_write32_ex(struct cs_device *d, unsigned int off, uint32_t data,
+               unsigned int flags)
+{
+    if (cs_check_register_quiet(d, off, 4, flags & CS_ACCESS_QUIET) < 0) {
+        return -1;
+    }
+    if (DTRACE(d) >= DIAG_TRACE_REGISTERS) {
+        cs_device_diagf_quiet(d, flags & CS_ACCESS_QUIET,
+                             "!%" CS_PHYSFMT ": write %03X = %08" PRIX32 "\n",
+                             d->phys_addr, off, data);
+    }
+    if (DCHECK(d) && off != CS_LAR && !d->is_unlocked) {
+        cs_device_diagf_quiet(d, flags & CS_ACCESS_QUIET,
+                             "!%" CS_PHYSFMT ": write to %03X when locked\n",
+                             d->phys_addr, off);
+    }
+#ifdef CSAL_MEMAP
+    if (d->memap) {
+        unsigned int inherited = flags | (d->diag_quiet ? CS_ACCESS_QUIET : CS_ACCESS_DEFAULT);
+        if (_cs_memap_write32((struct cs_device *)d->memap, d->phys_addr + off, data, inherited | CS_ACCESS_WO) < 0) {
+            return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET,
+                                                "MEM-AP write failed");
+        }
+        goto done;
+    }
+#endif
+#ifndef USE_DEVMEMD
+    if (cs_check_mapping_quiet(d, flags & CS_ACCESS_QUIET) < 0) {
+        return -1;
+    }
+    *(uint32_t volatile *)(d->local_addr + off) = data;
+#else
+    if (devmemd_write32(d->phys_addr + off, data) < 0) {
+        return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET,
+                                            "devmemd write failed");
+    }
+#endif
+#ifdef CSAL_MEMAP
+done:
+#endif
+    if (!(flags & CS_ACCESS_WO) &&
+        ((flags & CS_ACCESS_CHECKED) || DCHECK(d))) {
+        uint32_t actual;
+        if (_cs_read32_ex(d, off, &actual, flags) < 0) {
+            return -1;
+        }
+        if (actual != data) {
+            d->sticky_errors |= CS_DEVICE_ERROR_READBACK;
+            cs_device_diagf_quiet(d, flags & CS_ACCESS_QUIET,
+                                 "!%" CS_PHYSFMT ": write %03X = %08" PRIX32
+                                 " now %08" PRIX32 "\n",
+                                 d->phys_addr, off, data, actual);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int _cs_read64_ex(struct cs_device *d, unsigned int off, uint64_t *value,
+               unsigned int flags)
+{
+    uint64_t data;
+    *value = 0;
+    if (cs_check_register_quiet(d, off, 8, flags & CS_ACCESS_QUIET) < 0) {
+        return -1;
+    }
+#ifdef CSAL_MEMAP
+    if (d->memap) {
+        unsigned int inherited = flags | (d->diag_quiet ? CS_ACCESS_QUIET : CS_ACCESS_DEFAULT);
+        if (_cs_memap_read64((struct cs_device *)d->memap, d->phys_addr + off, &data, inherited) < 0) {
+            return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET,
+                                                "MEM-AP read failed");
+        }
+        goto done;
+    }
+#endif
+#ifndef USE_DEVMEMD
+    if (cs_check_mapping_quiet(d, flags & CS_ACCESS_QUIET) < 0) {
+        return -1;
+    }
+    data = *(uint64_t volatile const *)(d->local_addr + off);
+#else
+    if (devmemd_read64_checked(d->phys_addr + off, &data) < 0) {
+        return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET,
+                                            "devmemd read failed");
+    }
+#endif
+#ifdef CSAL_MEMAP
+done:
+#endif
+    if (DTRACE(d) >= DIAG_TRACE_REGISTERS) {
+        cs_device_diagf_quiet(d, flags & CS_ACCESS_QUIET,
+                             "!%" CS_PHYSFMT ": read %03X = %016" PRIX64 "\n",
+                             d->phys_addr, off, data);
+    }
+    *value = data;
+    return 0;
+}
+
+int _cs_write64_ex(struct cs_device *d, unsigned int off, uint64_t data,
+               unsigned int flags)
+{
+    if (cs_check_register_quiet(d, off, 8, flags & CS_ACCESS_QUIET) < 0) {
+        return -1;
+    }
+    if (DTRACE(d) >= DIAG_TRACE_REGISTERS) {
+        cs_device_diagf_quiet(d, flags & CS_ACCESS_QUIET,
+                             "!%" CS_PHYSFMT ": write %03X = %016" PRIX64 "\n",
+                             d->phys_addr, off, data);
+    }
+    if (DCHECK(d) && off != CS_LAR && !d->is_unlocked) {
+        cs_device_diagf_quiet(d, flags & CS_ACCESS_QUIET,
+                             "!%" CS_PHYSFMT ": write to %03X when locked\n",
+                             d->phys_addr, off);
+    }
+#ifdef CSAL_MEMAP
+    if (d->memap) {
+        unsigned int inherited = flags | (d->diag_quiet ? CS_ACCESS_QUIET : CS_ACCESS_DEFAULT);
+        if (_cs_memap_write64((struct cs_device *)d->memap, d->phys_addr + off, data, inherited | CS_ACCESS_WO) < 0) {
+            return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET,
+                                                "MEM-AP write failed");
+        }
+        goto done;
+    }
+#endif
+#ifndef USE_DEVMEMD
+    if (cs_check_mapping_quiet(d, flags & CS_ACCESS_QUIET) < 0) {
+        return -1;
+    }
+    *(uint64_t volatile *)(d->local_addr + off) = data;
+#else
+    if (devmemd_write64(d->phys_addr + off, data) < 0) {
+        return cs_report_device_error_quiet(d, flags & CS_ACCESS_QUIET,
+                                            "devmemd write failed");
+    }
+#endif
+#ifdef CSAL_MEMAP
+done:
+#endif
+    if (!(flags & CS_ACCESS_WO) &&
+        ((flags & CS_ACCESS_CHECKED) || DCHECK(d))) {
+        uint64_t actual;
+        if (_cs_read64_ex(d, off, &actual, flags) < 0) {
+            return -1;
+        }
+        if (actual != data) {
+            d->sticky_errors |= CS_DEVICE_ERROR_READBACK;
+            cs_device_diagf_quiet(d, flags & CS_ACCESS_QUIET,
+                                 "!%" CS_PHYSFMT ": write %03X = %016" PRIX64
+                                 " now %016" PRIX64 "\n",
+                                 d->phys_addr, off, data, actual);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+uint32_t _cs_read32(struct cs_device *d, unsigned int off)
+{
+    uint32_t value;
+    _cs_read32_ex(d, off, &value, CS_ACCESS_DEFAULT);
+    return value;
+}
+
+int _cs_write32(struct cs_device *d, unsigned int off, uint32_t data)
+{
+    return _cs_write32_ex(d, off, data, CS_ACCESS_DEFAULT);
+}
+
+int _cs_write32_wo(struct cs_device *d, unsigned int off, uint32_t data)
+{
+    return _cs_write32_ex(d, off, data, CS_ACCESS_WO);
 }
 
 uint64_t _cs_read64(struct cs_device *d, unsigned int off)
 {
-    uint64_t data;
-    assert((off & 7) == 0);
-    assert(off < 4096);
-#ifdef CSAL_MEMAP
-    if (d->memap) {
-        data = cs_memap_read64(d->memap, d->phys_addr + off);
-        goto done;
-    }
-#endif
-#ifndef USE_DEVMEMD
-    assert(d->local_addr != NULL);
-    data = *(uint64_t volatile const *)(d->local_addr + off);
-#else
-    data = devmemd_read64(d->phys_addr + off);
-#endif
-#ifdef CSAL_MEMAP
-done:
-#endif
-    if (DTRACE(d) >= DIAG_TRACE_REGISTERS) {
-        diagf("!%" CS_PHYSFMT ": read %03X = %016" PRIX64 "\n",
-              d->phys_addr, off, data);
-    }
-    return data;
+    uint64_t value;
+    _cs_read64_ex(d, off, &value, CS_ACCESS_DEFAULT);
+    return value;
 }
 
-
-/*
-  Low-level write, with no read-back.
-
-  Example uses:
-  - directly, for WO registers
-  - as part of the implementation of checking writes (with read-back)
-  - writing the key to lock-registers when locked
-  - S/W stimulus ports for STM (usable when the STM programming page is locked)
-*/
-int _cs_write32_wo(struct cs_device *d, unsigned int off, uint32_t data)
+int _cs_write64(struct cs_device *d, unsigned int off, uint64_t data)
 {
-    assert((off & 3) == 0);
-    assert(off < 4096);
-#ifdef CSAL_MEMAP
-    if (d->memap) {
-        return cs_memap_write32(d->memap, d->phys_addr + off, data);
-    }
-#endif
-#ifndef USE_DEVMEMD
-    assert(d->local_addr != NULL);
-    *(uint32_t volatile *)(d->local_addr + off) = data;
-#else
-    devmemd_write32(d->phys_addr + off, data);
-#endif
-    return 0;
+    return _cs_write64_ex(d, off, data, CS_ACCESS_DEFAULT);
 }
 
 int _cs_write64_wo(struct cs_device *d, unsigned int off, uint64_t data)
 {
-    assert((off & 7) == 0);
-    assert(off < 4096);
-#ifdef CSAL_MEMAP
-    if (d->memap) {
-        return cs_memap_write64(d->memap, d->phys_addr + off, data);
-    }
-#endif
-#ifndef USE_DEVMEMD
-    assert(d->local_addr != NULL);
-    *(uint64_t volatile *)(d->local_addr + off) = data;
-#else
-    devmemd_write64(d->phys_addr + off, data);
-#endif
-    return 0;
-}
-
-
-int _cs_write32_wo_traced(struct cs_device *d, unsigned int off,
-                          uint32_t data, char const *oname)
-{
-    if (DTRACE(d) >= DIAG_TRACE_REGISTERS) {
-        diagf("!%" CS_PHYSFMT ": write %03X (%s) = %08X\n",
-              d->phys_addr, off, oname, data);
-    }
-    if (DCHECK(d)) {
-        if (off != CS_LAR && !d->is_unlocked) {
-            diagf("!%" CS_PHYSFMT ": write to %03X (%s) when locked\n",
-                  d->phys_addr, off, oname);
-        }
-    }
-    return _cs_write32_wo(d, off, data);
-}
-
-
-int _cs_write32_traced(struct cs_device *d, unsigned int off,
-                       uint32_t data, char const *oname)
-{
-    _cs_write32_wo_traced(d, off, data, oname);
-    if (DCHECK(d)) {
-        /* Read the data back */
-        uint32_t ndata;
-        ndata = _cs_read32(d, off);
-        if (ndata != data) {
-            diagf("!%" CS_PHYSFMT ": write %03X (%s) = %08X now %08X\n",
-                  d->phys_addr, off, oname, data, ndata);
-            return -1;
-        }
-    }
-    return 0;
-}
-
-
-int _cs_write64_traced(struct cs_device *d, unsigned int off,
-                       uint64_t data, char const *oname)
-{
-    uint64_t ndata;
-    if (DTRACE(d)) {
-        diagf("!%" CS_PHYSFMT ": write %03X (%s) = %016llX\n",
-              d->phys_addr, off, oname, data);
-    }
-    if (DCHECK(d)) {
-        if (off != CS_LAR && !d->is_unlocked) {
-            diagf("!%" CS_PHYSFMT ": write to %03X (%s) when locked\n",
-                  d->phys_addr, off, oname);
-        }
-    }
-    _cs_write64_wo(d, off, data);
-    if (DCHECK(d)) {
-        /* Read the data back */
-        ndata = _cs_read64(d, off);
-        if (ndata != data) {
-            diagf("!%" CS_PHYSFMT
-                  ": write %03X (%s) = %016llX now %016llX\n",
-                  d->phys_addr, off, oname, data, ndata);
-            return -1;
-        }
-    }
-    return 0;
+    return _cs_write64_ex(d, off, data, CS_ACCESS_WO);
 }
 
 int _cs_set32_mask(struct cs_device *d, unsigned int off,
                  uint32_t mask, uint32_t data)
 {
     uint32_t nword;
-    uint32_t const word = _cs_read32(d, off);
     /* Check caller is not trying to set any bits outside their mask */
-    assert((data & ~mask) == 0);
+    if ((data & ~mask) != 0) {
+        d->sticky_errors |= CS_DEVICE_ERROR_ARGUMENT;
+        return cs_report_device_error(d, "data exceeds register mask");
+    }
+    uint32_t word;
+    if (_cs_read32_ex(d, off, &word, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
+    }
     nword = (word & ~mask) | data;
     if (G.force_writes || nword != word) {
         return _cs_write32(d, off, nword);
     } else {
         if (DTRACE(d)) {
-            diagf("!%" CS_PHYSFMT
+            cs_device_diagf(d, "!%" CS_PHYSFMT
                   ": bit set %03X.%08X := %08X suppressed\n",
                   d->phys_addr,
                   off, mask, data);
@@ -427,7 +538,10 @@ int _cs_write32_mask(struct cs_device *d, unsigned int off,
                      uint32_t mask, uint32_t data)
 {
     uint32_t nword;
-    uint32_t const word = _cs_read32(d, off);
+    uint32_t word;
+    if (_cs_read32_ex(d, off, &word, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
+    }
     nword = (word & ~mask) | (data & mask);
     return _cs_write32(d, off, nword);
 }
@@ -445,7 +559,11 @@ int _cs_set32(struct cs_device *d, unsigned int off, uint32_t bits)
 
 int _cs_set32_wo(struct cs_device *d, unsigned int off, uint32_t bits)
 {
-    return _cs_write32_wo(d, off, (_cs_read32(d, off) | bits));
+    uint32_t word;
+    if (_cs_read32_ex(d, off, &word, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
+    }
+    return _cs_write32_wo(d, off, word | bits);
 }
 
 int _cs_clear32(struct cs_device *d, unsigned int off, uint32_t bits)
@@ -460,34 +578,12 @@ int _cs_isset32(struct cs_device *d, unsigned int off, uint32_t bits)
 
 int _cs_wait32(struct cs_device *d, unsigned int off, uint32_t bits)
 {
-    int i;
-    for (i = 0; i < wait_iterations; ++i) {
-        if (_cs_isset32(d, off, bits)) {
-            if (DTRACE(d)) {
-                diagf("!%" CS_PHYSFMT ": bit %03X.%08" PRIX32 " set after %d iterations\n",
-                      d->phys_addr, off, bits, i);
-            }
-            return 0;
-        }
-    }
-    return cs_report_device_error(d, "bit %03X.%08" PRIX32 " did not set",
-                                  off, bits);
+    return _cs_waitbits32(d, off, bits, CS_REG_WAITBITS_ALL_1, 0, NULL);
 }
 
 int _cs_waitnot32(struct cs_device *d, unsigned int off, uint32_t bits)
 {
-    int i;
-    for (i = 0; i < wait_iterations; ++i) {
-        if (!_cs_isset32(d, off, bits)) {
-            if (DTRACE(d)) {
-                diagf("!%" CS_PHYSFMT ": bit %03X.%08" PRIX32 " clear after %d iterations\n",
-                      d->phys_addr, off, bits, i);
-            }
-            return 0;
-        }
-    }
-    return cs_report_device_error(d, "bit %03X.%08" PRIX32 " did not clear",
-                                  off, bits);
+    return _cs_waitbits32(d, off, bits, CS_REG_WAITBITS_ALL_0, 0, NULL);
 }
 
 void _cs_set_wait_iterations(int iterations)
@@ -509,13 +605,19 @@ int _cs_waitbits32(struct cs_device *d, unsigned int off, uint32_t bits,
             "waitbits(CS_REG_WAITBITS_ANY_0): none of bits %03X.%08X cleared\n",
             "waitbits(CS_REG_WAITBITS_PTTRN): bits %03X.%08X failed to match pattern %08X\n"};
 
+    if (operation < CS_REG_WAITBITS_ALL_1 || operation >= CS_REG_WAITBITS_END) {
+        d->sticky_errors |= CS_DEVICE_ERROR_ARGUMENT;
+        return cs_report_device_error(d, "invalid wait operation");
+    }
     for (i = 0; i < wait_iterations; ++i) {
-        regval = _cs_read32(d, off);
+        if (_cs_read32_ex(d, off, &regval, CS_ACCESS_DEFAULT) < 0) {
+            return -1;
+        }
         switch (operation) {
         case CS_REG_WAITBITS_ALL_1:
             if ((regval & bits) == bits) {
                 if (DTRACE(d)) {
-                    diagf("!%" CS_PHYSFMT
+                    cs_device_diagf(d, "!%" CS_PHYSFMT
                           ": bits %03X.%08" PRIX32 " set after %d iterations\n",
                           d->phys_addr, off, bits, i);
                 }
@@ -527,7 +629,7 @@ int _cs_waitbits32(struct cs_device *d, unsigned int off, uint32_t bits,
             /* any bits set */
             if ((regval & bits) != 0) {
                 if (DTRACE(d)) {
-                    diagf("!%" CS_PHYSFMT
+                    cs_device_diagf(d, "!%" CS_PHYSFMT
                           ": bits %03X.%08" PRIX32 " any set after %d iterations\n",
                           d->phys_addr, off, bits, i);
                 }
@@ -539,7 +641,7 @@ int _cs_waitbits32(struct cs_device *d, unsigned int off, uint32_t bits,
             /* all bits clear */
             if ((regval & bits) == 0) {
                 if (DTRACE(d)) {
-                    diagf("!%" CS_PHYSFMT
+                    cs_device_diagf(d, "!%" CS_PHYSFMT
                           ": bits %03X.%08" PRIX32 " clear after %d iterations\n",
                           d->phys_addr, off, bits, i);
                 }
@@ -551,7 +653,7 @@ int _cs_waitbits32(struct cs_device *d, unsigned int off, uint32_t bits,
             /* any bits clear */
             if ((regval & bits) != bits) {
                 if (DTRACE(d)) {
-                    diagf("!%" CS_PHYSFMT
+                    cs_device_diagf(d, "!%" CS_PHYSFMT
                           ": bits %03X.%08" PRIX32 " any clear after %d iterations\n",
                           d->phys_addr, off, bits, i);
                 }
@@ -563,7 +665,7 @@ int _cs_waitbits32(struct cs_device *d, unsigned int off, uint32_t bits,
             /* bits under mask match a pattern */
             if ((regval & bits) == (pattern & bits)) {
                 if (DTRACE(d)) {
-                    diagf("!%" CS_PHYSFMT
+                    cs_device_diagf(d, "!%" CS_PHYSFMT
                           ": bits %03X.%08" PRIX32 " matched pattern %08" PRIX32 " after %d iterations\n",
                           d->phys_addr, off, bits, pattern, i);
                 }
@@ -572,37 +674,40 @@ int _cs_waitbits32(struct cs_device *d, unsigned int off, uint32_t bits,
             break;
 
         default:
-            assert(0);
-            break;
+            return cs_report_device_error(d, "invalid wait operation");
         }
 
-        if (ret == 0)
+        if (ret == 0) {
             break;
+        }
     }
 
     /* return last value if required */
-    if (p_last_val)
+    if (p_last_val) {
         *p_last_val = regval;
+    }
 
     /* if we didn't find a match need to report this */
     if (ret != 0) {
-        if (operation == CS_REG_WAITBITS_PTTRN)
+        d->sticky_errors |= CS_DEVICE_ERROR_TIMEOUT;
+        if (operation == CS_REG_WAITBITS_PTTRN) {
             cs_report_device_error(d, err_msgs[operation - 1], off, bits,
                                    pattern);
-        else
+        } else {
             cs_report_device_error(d, err_msgs[operation - 1], off, bits);
+        }
     }
     return ret;
 }
 
 int _cs_claim_tag(struct cs_device *d, uint32_t bit)
 {
-    return _cs_write32_wo_traced(d, CS_CLAIMSET, bit, "CLAIMSET");
+    return _cs_write32_wo(d, CS_CLAIMSET, bit);
 }
 
 int _cs_unclaim_tag(struct cs_device *d, uint32_t bit)
 {
-    return _cs_write32_wo_traced(d, CS_CLAIMCLR, bit, "CLAIMCLR");
+    return _cs_write32_wo(d, CS_CLAIMCLR, bit);
 }
 
 /*
@@ -628,23 +733,35 @@ int _cs_is_lockable(struct cs_device *d)
 }
 
 
-int _cs_unlock(struct cs_device *d)
+int _cs_unlock_ex(struct cs_device *d, unsigned int flags)
 {
     if (!d->is_unlocked) {
-        _cs_write32_wo_traced(d, CS_LAR, CS_KEY, "LAR");
+        if (_cs_write32_ex(d, CS_LAR, CS_KEY, flags | CS_ACCESS_WO) < 0) {
+            return -1;
+        }
         d->is_unlocked = 1;
     }
-    if (DCHECK(d)) {
-        uint32_t lsr = _cs_read32(d, CS_LSR);
+    if ((flags & CS_ACCESS_CHECKED) || DCHECK(d)) {
+        uint32_t lsr;
+        if (_cs_read32_ex(d, CS_LSR, &lsr, flags) < 0) {
+            return -1;
+        }
         if ((lsr & 3) == 3) {
+            d->sticky_errors |= CS_DEVICE_ERROR_LOCK;
             /* Implemented (bit 0) and still locked (bit 1) */
-            diagf("!%" CS_PHYSFMT ": after unlock, LSR=%08" PRIX32 "\n", d->phys_addr, lsr);
+            cs_device_diagf_quiet(d, flags & CS_ACCESS_QUIET,
+                                 "!%" CS_PHYSFMT ": after unlock, LSR=%08" PRIX32 "\n",
+                                 d->phys_addr, lsr);
             return -1;
         }
     }
     return 0;
 }
 
+int _cs_unlock(struct cs_device *d)
+{
+    return _cs_unlock_ex(d, CS_ACCESS_DEFAULT);
+}
 
 int _cs_lock(struct cs_device *d)
 {
@@ -652,14 +769,15 @@ int _cs_lock(struct cs_device *d)
         return -1;
     }
     if (d->is_unlocked) {
-        _cs_write32_wo_traced(d, CS_LAR, 0, "LAR");
+        _cs_write32_wo(d, CS_LAR, 0);
         d->is_unlocked = 0;
     }
     if (DCHECK(d)) {
         uint32_t lsr = _cs_read32(d, CS_LSR);
         if ((lsr & (CS_LSR_SLI | CS_LSR_SLK)) == CS_LSR_SLI) {
+            d->sticky_errors |= CS_DEVICE_ERROR_LOCK;
             /* Implemented (bit 0) but not locked (bit 1) */
-            diagf("!%" CS_PHYSFMT ": after lock, LSR=%08" PRIX32 "\n",
+            cs_device_diagf(d, "!%" CS_PHYSFMT ": after lock, LSR=%08" PRIX32 "\n",
                   d->phys_addr, lsr);
             return -1;
         }

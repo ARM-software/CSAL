@@ -127,11 +127,16 @@ cs_device_t cs_atb_add_funnel(unsigned int n_in_ports);
 
 /**
  *  Set the default MEM-AP for devices (needs CSAL_MEMAP)
- *  Set to MULL for direct access.
+ *  Set to NULL for direct access.
  *
  *  The MEM-AP device must already have been created.
+ *  The previous default is retained if validation or claiming fails.
+ *
+ * \param dev MEM-AP device descriptor, or NULL for direct access.
+ *
+ * \return 0 on success, -1 on failure.
  */
-void cs_set_default_memap(cs_device_t dev);
+int cs_set_default_memap(cs_device_t dev);
 
 /**
  * Get the parent MEM-AP component for a device, or NULL if not under a MEM-AP.

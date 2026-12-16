@@ -25,15 +25,18 @@ extern "C" {
 
 #include <stdint.h>
 
-extern void devmemd_init();
+extern int devmemd_init(void);
+
+extern int devmemd_read32_checked(unsigned long addr, uint32_t *value);
+extern int devmemd_read64_checked(unsigned long addr, uint64_t *value);
 
 extern uint32_t devmemd_read32(unsigned long addr);
 extern uint64_t devmemd_read64(unsigned long addr);
 
-extern void devmemd_write32(unsigned long addr, uint32_t data);
-extern void devmemd_write64(unsigned long addr, uint64_t data);
+extern int devmemd_write32(unsigned long addr, uint32_t data);
+extern int devmemd_write64(unsigned long addr, uint64_t data);
 
-extern void devmemd_close();
+extern int devmemd_close(void);
 
 #endif /* included */
 #ifdef __cplusplus

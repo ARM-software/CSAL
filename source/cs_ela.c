@@ -379,16 +379,19 @@ int cs_ela_enable(cs_device_t dev)
     if (d->v.ela.ram_size > 0) {
         cs_ela_reset_ram(d);
     }
-    /* Set the RUN bit. ELA should be active from this point on, no need to wait. */
-    return _cs_write32(d, CS_ELA_CTRL, CS_ELA_CTRL_RUN);
+    /* CTRL includes changing status bits, so equality readback is unsuitable.
+       Set RUN; ELA should be active from this point on, no need to wait. */
+    return _cs_write32_wo(d, CS_ELA_CTRL, CS_ELA_CTRL_RUN);
 }
 
 int cs_ela_disable(cs_device_t dev)
 {
     struct cs_device *d = DEV(dev);
     assert(d->type == DEV_ELA);
-    /* Unset the RUN bit, and then wait for BUSY to clear. */
-    _cs_write32(d, CS_ELA_CTRL, 0);
+    /* CTRL includes changing status bits: poll BUSY instead of readback. */
+    if (_cs_write32_wo(d, CS_ELA_CTRL, 0) < 0) {
+        return -1;
+    }
     return _cs_waitnot32(d, CS_ELA_CTRL, CS_ELA_CTRL_TRACE_BUSY);
 }
 
