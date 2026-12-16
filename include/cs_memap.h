@@ -43,6 +43,19 @@ extern "C" {
 
 #include <stdint.h>
 
+/** Read a 32-bit value through a MEM-AP with explicit status and flags.
+ * May update TAR and its cached copy. Stops on failure and returns zero
+ * through value. The caller must supply a valid writable address.
+ *
+ * \param device MEM-AP device descriptor
+ * \param addr target physical address, aligned to 4 bytes
+ * \param value valid address receiving the value
+ * \param flags CS_ACCESS_* flags, passed through to internal accesses
+ * \return 0 on success, -1 on failure.
+ */
+int cs_memap_read32_ex(cs_device_t device, cs_physaddr_t addr, uint32_t *value,
+                        unsigned int flags);
+
 /**
  * Read a 32-bit word from a location in a MEM-AP's target address space
  * This may update the MEM-AP's TAR and CSAL's locally cached copy.
@@ -61,6 +74,19 @@ uint32_t cs_memap_read32(cs_device_t device, cs_physaddr_t addr);
  * \param data    the 32-bit data to be written
  */
 int cs_memap_write32(cs_device_t device, cs_physaddr_t addr, uint32_t data);
+
+/** Read a 64-bit value through a MEM-AP with explicit status and flags.
+ * May update TAR and its cached copy. Stops on failure and returns zero
+ * through value. The caller must supply a valid writable address.
+ *
+ * \param device MEM-AP device descriptor
+ * \param addr target physical address, aligned to 8 bytes
+ * \param value valid address receiving the value
+ * \param flags CS_ACCESS_* flags, passed through to internal accesses
+ * \return 0 on success, -1 on failure.
+ */
+int cs_memap_read64_ex(cs_device_t device, cs_physaddr_t addr, uint64_t *value,
+                        unsigned int flags);
 
 /**
  * Read a 64-bit value from a location in a MEM-AP's target address space
@@ -99,7 +125,7 @@ int cs_memap_set_security_state(cs_device_t device, cs_security_t state);
  *
  * \param device  the MEM-AP device to check
  * \param reset   a flag indicating if a detected error should be reset
- * \result        non-zero if the MEM-AP had logged an error
+ * \result        1 if an error was logged, 0 if none, -1 on access/reset failure
  */
 int cs_memap_check_error(cs_device_t device, int reset);
 
@@ -111,6 +137,19 @@ int cs_memap_check_error(cs_device_t device, int reset);
  * \param addr    the address in the MEM-AP's address space
  */
 int cs_memap_write_TAR(cs_device_t device, cs_physaddr_t addr);
+
+/** Read TAR with explicit status and access flags.
+ * Reads TARHI too when LPAE is enabled and supported by the MEM-AP. Stops on
+ * failure and returns zero through value, never partial data. The caller
+ * must supply a valid writable address.
+ *
+ * \param device MEM-AP device descriptor
+ * \param value valid address receiving the transfer address
+ * \param flags CS_ACCESS_* flags, passed through to register reads
+ * \return 0 on success, -1 on failure.
+ */
+int cs_memap_read_TAR_ex(cs_device_t device, cs_physaddr_t *value,
+                        unsigned int flags);
 
 /**
  * Read the MEM-AP's Transfer Address Register directly.

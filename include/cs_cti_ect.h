@@ -67,7 +67,12 @@ int cs_cti_set_trigout_channels(cs_device_t cti, unsigned int ctiport,
  */
 int cs_cti_set_global_channels(cs_device_t cti, unsigned int mask);
 
-/** Return a mask indicating which channels are in use i.e. connected to one or more triggers */
+/** Error sentinel for CTI mask queries; outside supported channel/port masks. */
+#define CS_CTI_ERROR (~0u)
+
+/** Return a mask indicating which channels are in use i.e. connected to one or more triggers
+ * \return Mask of active channels/ports, or CS_CTI_ERROR on access failure.
+ */
 unsigned int cs_cti_used_channels(cs_device_t cti);
 
 /** Pulse a channel active on a CTI.
@@ -101,6 +106,7 @@ int cs_cti_clear_all_active_channels(cs_device_t cti);
  * Reads the CTITRIGINSTATUS register.
  *
  * \param cti      Target CTI Device
+ * \return Mask of active channels/ports, or CS_CTI_ERROR on access failure.
  */
 unsigned int cs_cti_trigin_status(cs_device_t cti);
 
@@ -108,6 +114,7 @@ unsigned int cs_cti_trigin_status(cs_device_t cti);
  * Reads the CTITRIGOUTSTATUS register.
  *
  * \param cti      Target CTI Device 
+ * \return Mask of active channels/ports, or CS_CTI_ERROR on access failure.
  */
 unsigned int cs_cti_trigout_status(cs_device_t cti);
 

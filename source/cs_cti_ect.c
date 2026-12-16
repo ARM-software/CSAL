@@ -42,10 +42,13 @@ struct cs_channel {
 static unsigned int cs_cti_get_global_channels(cs_device_t cti)
 {
     struct cs_device *d = DEV(cti);
+    uint32_t value;
     assert(d->type == DEV_CTI);
-
-    _cs_unlock(d);
-    return _cs_read32(d, CS_CTIGATE);
+    if (_cs_unlock(d) < 0 ||
+        _cs_read32_ex(d, CS_CTIGATE, &value, CS_ACCESS_DEFAULT) < 0) {
+        return CS_CTI_ERROR;
+    }
+    return value;
 }
 
 /**
@@ -90,12 +93,21 @@ static int cs_ect_add_cti(struct cs_channel *c, cs_device_t cti)
 
 static unsigned int cs_cti_used_global_channels(cs_device_t cti)
 {
-    return cs_cti_used_channels(cti) & cs_cti_get_global_channels(cti);
+    unsigned int used = cs_cti_used_channels(cti);
+    unsigned int global = cs_cti_get_global_channels(cti);
+    if (used == CS_CTI_ERROR || global == CS_CTI_ERROR) {
+        return CS_CTI_ERROR;
+    }
+    return used & global;
 }
 
 static unsigned int cs_cti_unused_channels(cs_device_t cti)
 {
-    return (~cs_cti_used_channels(cti)) & CTI_CHANNEL_MASK;
+    unsigned int used = cs_cti_used_channels(cti);
+    if (used == CS_CTI_ERROR) {
+        return CS_CTI_ERROR;
+    }
+    return ~used & CTI_CHANNEL_MASK;
 }
 
 /* ========== API functions ================ */
@@ -159,16 +171,16 @@ int cs_cti_set_global_channels(cs_device_t cti, unsigned int mask)
 */
 unsigned int cs_cti_used_channels(cs_device_t cti)
 {
-    unsigned int i;
+    unsigned int i, mask = 0;
     struct cs_device *d = DEV(cti);
-    unsigned int mask = 0;
-
     assert(d->type == DEV_CTI);
     for (i = 0; i < d->v.cti.n_triggers; ++i) {
-        mask |= _cs_read32(d, CS_CTIINEN(i));
-    }
-    for (i = 0; i < d->v.cti.n_triggers; ++i) {
-        mask |= _cs_read32(d, CS_CTIOUTEN(i));
+        uint32_t inputs, outputs;
+        if (_cs_read32_ex(d, CS_CTIINEN(i), &inputs, CS_ACCESS_DEFAULT) < 0 ||
+            _cs_read32_ex(d, CS_CTIOUTEN(i), &outputs, CS_ACCESS_DEFAULT) < 0) {
+            return CS_CTI_ERROR;
+        }
+        mask |= inputs | outputs;
     }
     return mask;
 }
@@ -224,19 +236,25 @@ int cs_cti_clear_all_active_channels(cs_device_t cti)
 unsigned int cs_cti_trigin_status(cs_device_t cti)
 {
     struct cs_device *d = DEV(cti);
+    uint32_t value;
     assert(d->type == DEV_CTI);
-
-    _cs_unlock(d);
-    return _cs_read32(d, CS_CTITRIGINSTATUS);
+    if (_cs_unlock(d) < 0 ||
+        _cs_read32_ex(d, CS_CTITRIGINSTATUS, &value, CS_ACCESS_DEFAULT) < 0) {
+        return CS_CTI_ERROR;
+    }
+    return value;
 }
 
 unsigned int cs_cti_trigout_status(cs_device_t cti)
 {
     struct cs_device *d = DEV(cti);
+    uint32_t value;
     assert(d->type == DEV_CTI);
-
-    _cs_unlock(d);
-    return _cs_read32(d, CS_CTITRIGOUTSTATUS);
+    if (_cs_unlock(d) < 0 ||
+        _cs_read32_ex(d, CS_CTITRIGOUTSTATUS, &value, CS_ACCESS_DEFAULT) < 0) {
+        return CS_CTI_ERROR;
+    }
+    return value;
 }
 
 int cs_cti_reset(cs_device_t cti)
@@ -561,6 +579,9 @@ int cs_ect_configure(cs_channel_t chandesc)
         assert(cti == DEV(c->dests[0].cti));
         /* Allocate a currently unused channel within the CTI */
         chans = cs_cti_unused_channels(DEVDESC(cti));
+        if (chans == CS_CTI_ERROR) {
+            return -1;
+        }
         if (chans == 0) {
             return cs_report_error("all channels are in use");
         }
@@ -591,7 +612,11 @@ int cs_ect_configure(cs_channel_t chandesc)
         unsigned int chans = CTI_CHANNEL_MASK;
 
         for (i = 0; i < c->n_cti; ++i) {
-            chans &= cs_cti_unused_channels(DEVDESC(c->ctis[i]));
+            unsigned int unused = cs_cti_unused_channels(DEVDESC(c->ctis[i]));
+            if (unused == CS_CTI_ERROR) {
+                return -1;
+            }
+            chans &= unused;
         }
         if (chans == 0) {
             return cs_report_error("all channels are in use by these CTIs");
@@ -600,7 +625,11 @@ int cs_ect_configure(cs_channel_t chandesc)
         for (d = G.device_top; d != NULL; d = d->next) {
             if (d->type != DEV_CTI)
                 continue;
-            chans &= ~cs_cti_used_global_channels(DEVDESC(d));
+            unsigned int used = cs_cti_used_global_channels(DEVDESC(d));
+            if (used == CS_CTI_ERROR) {
+                return -1;
+            }
+            chans &= ~used;
         }
         if (chans == 0) {
             return cs_report_error("no channels available");

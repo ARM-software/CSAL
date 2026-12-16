@@ -27,12 +27,15 @@
 int cs_sink_is_enabled(cs_device_t dev)
 {
     struct cs_device *d = DEV(dev);
+    uint32_t value;
     assert(cs_device_has_class(dev, CS_DEVCLASS_SINK));
-    if (d->type == DEV_ETB || d->type == DEV_ETF) {
-        return _cs_isset32(d, CS_ETB_CTRL, CS_ETB_CTRL_TraceCaptEn);
-    } else {
+    if (d->type != DEV_ETB && d->type != DEV_ETF) {
         return 0;
     }
+    if (_cs_read32_ex(d, CS_ETB_CTRL, &value, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
+    }
+    return (value & CS_ETB_CTRL_TraceCaptEn) != 0;
 }
 
 int cs_sink_enable(cs_device_t dev)
@@ -174,38 +177,42 @@ int cs_set_buffer_trigger_counter(cs_device_t dev, unsigned int bytes)
 int cs_buffer_has_wrapped(cs_device_t dev)
 {
     struct cs_device *d = DEV(dev);
+    uint32_t value;
     assert(cs_device_has_class(dev, CS_DEVCLASS_BUFFER));
-    return _cs_isset32(d, CS_ETB_STATUS, CS_ETB_STATUS_Full);
+    if (_cs_read32_ex(d, CS_ETB_STATUS, &value, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
+    }
+    return (value & CS_ETB_STATUS_Full) != 0;
 }
 
 
 int cs_get_buffer_unread_bytes(cs_device_t dev)
 {
-    int unread;
     struct cs_device *d = DEV(dev);
-
+    uint32_t rdptr, wrptr;
+    int wrapped;
+    unsigned int shift = d->v.etb.pointer_scale_shift;
     assert(cs_device_has_class(dev, CS_DEVCLASS_BUFFER));
     if (d->v.etb.finished_reading) {
-        unread = 0;
-    } else if (!d->v.etb.currently_reading && cs_buffer_has_wrapped(d)) {
-        /* When the buffer is in a wrapped state, we will start the read by
-           setting the read pointer equal to the write pointer, and be able
-           to read the full buffer contents
-        */
-        unread = d->v.etb.buffer_size_bytes;
-    } else {
-        /* Either the trace never wrapped, or we're in the middle of reading */
-        unsigned int const shift = d->v.etb.pointer_scale_shift;
-        unsigned int rdptr = _cs_read32(d, CS_ETB_RAM_RD_PTR);
-        unsigned int wrptr = _cs_read32(d, CS_ETB_RAM_WR_PTR);
-        if (rdptr <= wrptr) {
-            unread = (wrptr - rdptr) << shift;
-        } else {
-            unread = d->v.etb.buffer_size_bytes -
-                     (rdptr << shift) + (wrptr << shift);
+        return 0;
+    }
+    if (!d->v.etb.currently_reading) {
+        wrapped = cs_buffer_has_wrapped(dev);
+        if (wrapped < 0) {
+            return -1;
+        }
+        if (wrapped) {
+            return d->v.etb.buffer_size_bytes;
         }
     }
-    return unread;
+    if (_cs_read32_ex(d, CS_ETB_RAM_RD_PTR, &rdptr, CS_ACCESS_DEFAULT) < 0 ||
+        _cs_read32_ex(d, CS_ETB_RAM_WR_PTR, &wrptr, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
+    }
+    if (rdptr <= wrptr) {
+        return (wrptr - rdptr) << shift;
+    }
+    return d->v.etb.buffer_size_bytes - (rdptr << shift) + (wrptr << shift);
 }
 
 int cs_get_trace_data(cs_device_t dev, void *buf, unsigned int size)
@@ -213,7 +220,7 @@ int cs_get_trace_data(cs_device_t dev, void *buf, unsigned int size)
     struct cs_device *d = DEV(dev);
     unsigned int *op;
     int bytes_read = 0;
-    int unread;
+    int unread, wrapped = 0;
     uint32_t volatile *etb_read_reg;
     unsigned int to_read, words_left_to_read;
 
@@ -231,13 +238,22 @@ int cs_get_trace_data(cs_device_t dev, void *buf, unsigned int size)
        of wrapped data, and then fail to read any data.  So just don't clear
        the Full bit if we aren't going to read any data.
     */
-    if (!d->v.etb.currently_reading && cs_buffer_has_wrapped(dev)) {
+    if (!d->v.etb.currently_reading) {
+        wrapped = cs_buffer_has_wrapped(dev);
+        if (wrapped < 0) {
+            return -1;
+        }
+    }
+    if (wrapped) {
         /* When the buffer has wrapped, the best we can do is start reading
            from the last unwritten byte... */
         _cs_write32(d, CS_ETB_RAM_RD_PTR, _cs_read32(d, CS_ETB_RAM_WR_PTR));
         unread = cs_get_buffer_size_bytes(dev);
     } else {
         unread = cs_get_buffer_unread_bytes(dev);
+        if (unread < 0) {
+            return -1;
+        }
         /* We now need to write the RAM read pointer in order to trigger a
            RAM access cycle and load the data into the RAM read register. */
         if (_cs_read32(d, CS_ETB_RAM_RD_PTR) == 0) {
@@ -347,7 +363,7 @@ int cs_get_trace_data(cs_device_t dev, void *buf, unsigned int size)
 */
 int cs_empty_trace_buffer(cs_device_t dev)
 {
-    int rc;
+    int rc, wrapped;
     struct cs_device *d = DEV(dev);
     assert(cs_device_has_class(dev, CS_DEVCLASS_BUFFER));
 
@@ -364,7 +380,11 @@ int cs_empty_trace_buffer(cs_device_t dev)
         }
     }
 
-    if (cs_buffer_has_wrapped(dev)) {
+    wrapped = cs_buffer_has_wrapped(dev);
+    if (wrapped < 0) {
+        return -1;
+    }
+    if (wrapped) {
         /* There appears to be no direct way of resetting the Full (wrapped) flag.
            The only way to reset it is as a side-effect of enabling trace
            capture.  Even if we try to do that briefly, we risk wrapping
@@ -397,7 +417,11 @@ int cs_empty_trace_buffer(cs_device_t dev)
             /* We may have moved the write pointer a little bit.  We'd be very
                unlucky to have wrapped again, unless we were suspended while
                the trace was enabled. */
-        } while (cs_buffer_has_wrapped(dev));
+            wrapped = cs_buffer_has_wrapped(dev);
+            if (wrapped < 0) {
+                return -1;
+            }
+        } while (wrapped);
         if (flc & CS_ETB_FLFMT_CTRL_StopTrig) {
             _cs_write32(d, CS_ETB_FLFMT_CTRL, flc);
         }

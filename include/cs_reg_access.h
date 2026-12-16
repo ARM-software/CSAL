@@ -187,6 +187,22 @@ CSAL_DEPRECATED("use cs_device_read32() instead")
 uint32_t cs_device_read(cs_device_t dev, unsigned int offset);
 #endif
 
+/** Read a register pair with explicit status and access flags.
+ * Validates both offsets before accessing hardware, then reads high followed
+ * by low. Stops on failure and returns zero through value, never partial data.
+ * No unlock is performed. The caller must supply a valid writable address.
+ *
+ * \param dev device descriptor
+ * \param hioff high-word register offset, aligned to 4 bytes
+ * \param looff low-word register offset, aligned to 4 bytes
+ * \param value valid address receiving the combined value
+ * \param flags CS_ACCESS_* flags, passed through to both reads
+ * \return 0 on success, -1 on failure.
+ */
+int cs_device_read32x2_ex(cs_device_t dev, unsigned int hioff,
+                          unsigned int looff, uint64_t *value,
+                          unsigned int flags);
+
 /** Read a 64-bit value from a pair of device registers
   *   \param dev     device descriptor
   *   \param hioff   register offset for high word
@@ -412,10 +428,13 @@ int cs_device_unclaim(cs_device_t dev);
 
 /**
  *   Check if a device is powered, if possible.
+ *   \return CS_POWER_ON, CS_POWER_OFF, CS_POWER_UNKNOWN if unsupported,
+ *           or CS_POWER_ERROR on access failure.
  *
  *   \param dev     device descriptor
  */
 int cs_device_is_powered(cs_device_t dev);
+#define CS_POWER_ERROR -2
 #define CS_POWER_UNKNOWN -1
 #define CS_POWER_OFF 0
 #define CS_POWER_ON 1

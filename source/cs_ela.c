@@ -398,12 +398,15 @@ int cs_ela_disable(cs_device_t dev)
 int cs_ela_get_state(cs_device_t dev, cs_ela_state_t *st)
 {
     struct cs_device *d = DEV(dev);
+    uint32_t ctrl;
     assert(d->type == DEV_ELA);
-    st->active = _cs_isset32(d, CS_ELA_CTRL, CS_ELA_CTRL_RUN);
-    /* Reading CTSR samples the state and some other data. Can be done when RUN=1. */
-    st->trigger_state = _cs_read32(d, CS_ELA_CTSR);
-    st->counter = _cs_read32(d, CS_ELA_CCVR);
-    st->action = _cs_read32(d, CS_ELA_CAVR);
+    if (_cs_read32_ex(d, CS_ELA_CTRL, &ctrl, CS_ACCESS_DEFAULT) < 0 ||
+        _cs_read32_ex(d, CS_ELA_CTSR, &st->trigger_state, CS_ACCESS_DEFAULT) < 0 ||
+        _cs_read32_ex(d, CS_ELA_CCVR, &st->counter, CS_ACCESS_DEFAULT) < 0 ||
+        _cs_read32_ex(d, CS_ELA_CAVR, &st->action, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
+    }
+    st->active = (ctrl & CS_ELA_CTRL_RUN) != 0;
     return 0;
 }
 
@@ -452,7 +455,10 @@ int cs_ela_read_init(cs_device_t dev)
     assert(d->type == DEV_ELA);
     if (d->v.ela.ram_size != 0) {
         uint32_t ram_lo;
-        uint32_t rwa = _cs_read32(d, CS_ELA_RWAR); /* get the current write pointer */
+        uint32_t rwa;
+        if (_cs_read32_ex(d, CS_ELA_RWAR, &rwa, CS_ACCESS_DEFAULT) < 0) {
+            return -1;
+        }
         if (rwa & 0x80000000) {
             /* RAM has wrapped */
             ram_lo = rwa & 0x7fffffff;
@@ -467,7 +473,9 @@ int cs_ela_read_init(cs_device_t dev)
            transferred to the holding register, RRA increments by one.
            This prepares the RRA address for sequential RRDR reads."
            So we use an unchecked write (no read-back). */
-        _cs_write32_wo(d, CS_ELA_RRAR, ram_lo);
+        if (_cs_write32_wo(d, CS_ELA_RRAR, ram_lo) < 0) {
+            return -1;
+        }
     }
     return n_entries;
 }

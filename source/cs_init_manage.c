@@ -222,15 +222,19 @@ int _cs_unclaim(struct cs_device *d)
  */
 int _cs_device_is_powered(struct cs_device *d)
 {
+    uint32_t value;
+    unsigned int off;
     if (cs_device_has_class(d, CS_DEVCLASS_DEBUG)) {
-        uint32_t edprsr = _cs_read32(d, CS_DBGPRSR);
-        return (edprsr & 1) == 1;
+        off = CS_DBGPRSR;
     } else if (cs_device_has_class(d, CS_DEVCLASS_SOURCE | CS_DEVCLASS_CPU)) {
-        uint32_t edpdsr = _cs_read32(d, CS_ETMPDSR);
-        return (edpdsr & 1) == 1;
+        off = CS_ETMPDSR;
     } else {
         return CS_POWER_UNKNOWN;
     }
+    if (_cs_read32_ex(d, off, &value, CS_ACCESS_DEFAULT) < 0) {
+        return CS_POWER_ERROR;
+    }
+    return (value & 1) != 0;
 }
 
 

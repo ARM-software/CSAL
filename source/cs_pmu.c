@@ -50,11 +50,17 @@ int cs_pmu_get_counts(cs_device_t dev, unsigned int mask,
     assert(d->type == DEV_CPU_PMU);
     if (cycles != NULL) {
         if (d->v.pmu.map_scale == 2) {
-            *cycles = _cs_read32(d, CS_PMCCNTR);
+            if (_cs_read32_ex(d, CS_PMCCNTR, cycles, CS_ACCESS_DEFAULT) < 0) {
+                return -1;
+            }
         } else {
             /* The architecture doesn't guarantee single-copy atomic access,
                and recommends a high-low-high read sequence. */
-            *cycles = (unsigned int)_cs_read64(d, CS_PMEVCNTR64(31));
+            uint64_t value;
+            if (_cs_read64_ex(d, CS_PMEVCNTR64(31), &value, CS_ACCESS_DEFAULT) < 0) {
+                return -1;
+            }
+            *cycles = (unsigned int)value;
         }
     }
     if (overflow != NULL) {
@@ -70,18 +76,30 @@ int cs_pmu_get_counts(cs_device_t dev, unsigned int mask,
            (overflows between reading the count and the flags)
            overflow=1
            which looks like we've read more than 2**32 counts. */
-        unsigned int oflow = _cs_read32(d, CS_PMOVSR);
+        uint32_t oflow;
+        if (_cs_read32_ex(d, CS_PMOVSR, &oflow, CS_ACCESS_DEFAULT) < 0) {
+            return -1;
+        }
         *overflow = oflow;
         if (oflow != 0) {
             /* Write these flags back, to reset the overflow flags.
                This requires the PMU to be in unlocked state. */
-            _cs_write32_wo(d, CS_PMOVSR, oflow);
-            if ((_cs_read32(d, CS_PMOVSR) & oflow) != 0) {
+            uint32_t remaining;
+            if (_cs_write32_wo(d, CS_PMOVSR, oflow) < 0 ||
+                _cs_read32_ex(d, CS_PMOVSR, &remaining, CS_ACCESS_DEFAULT) < 0) {
+                return -1;
+            }
+            if ((remaining & oflow) != 0) {
                 /* If we failed to reset some of those flags, then we might not have
                    write access to the PMU. */
-                _cs_unlock(d);
-                _cs_write32_wo(d, CS_PMOVSR, oflow);
-                assert((_cs_read32(d, CS_PMOVSR) & oflow) == 0);
+                if (_cs_unlock(d) < 0 ||
+                    _cs_write32_wo(d, CS_PMOVSR, oflow) < 0 ||
+                    _cs_read32_ex(d, CS_PMOVSR, &remaining, CS_ACCESS_DEFAULT) < 0) {
+                    return -1;
+                }
+                if (remaining & oflow) {
+                    return cs_report_device_error(d, "cannot clear PMU overflow flags");
+                }
                 /* As we're likely to be repeatedly sampling the PMU, we don't
                    re-lock it, so we should take the fast path next time. */
             }
@@ -92,8 +110,10 @@ int cs_pmu_get_counts(cs_device_t dev, unsigned int mask,
         mask &= (1U << d->v.pmu.n_counters) - 1;
         for (i = 0, j = 0; mask != 0; ++i) {
             if ((mask & 1) != 0) {
-                counts[j++] =
-                        _cs_read32(d, CS_PMEVCNTR(i, d->v.pmu.map_scale));
+                if (_cs_read32_ex(d, CS_PMEVCNTR(i, d->v.pmu.map_scale),
+                                  &counts[j++], CS_ACCESS_DEFAULT) < 0) {
+                    return -1;
+                }
             }
             mask >>= 1;
         }
@@ -260,8 +280,12 @@ int cs_pmu_bus_export(cs_device_t dev, int enable)
 int cs_pmu_is_enabled(cs_device_t dev)
 {
     struct cs_device *d = DEV(dev);
+    uint32_t value;
     assert(d->type == DEV_CPU_PMU);
-    return _cs_isset32(d, CS_PMCR, CS_PMCR_E);
+    if (_cs_read32_ex(d, CS_PMCR, &value, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
+    }
+    return (value & CS_PMCR_E) != 0;
 }
 
 

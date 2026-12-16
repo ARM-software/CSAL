@@ -30,7 +30,9 @@ extern "C" {
  * @{
  */
 
-/** Check if sink is enabled */
+/** Check if sink is enabled
+ * \return 1 if true, 0 if false, -1 on access failure.
+ */
 int cs_sink_is_enabled(cs_device_t dev);
 
 /**
@@ -62,10 +64,14 @@ int cs_get_buffer_size_bytes(cs_device_t dev);
  */
 int cs_set_buffer_trigger_counter(cs_device_t dev, unsigned int bytes);
 
-/** Check whether the buffer has wrapped since being initialized */
+/** Check whether the buffer has wrapped since being initialized
+ * \return 1 if true, 0 if false, -1 on access failure.
+ */
 int cs_buffer_has_wrapped(cs_device_t dev);
 
-/** Get number of bytes that have not yet been destructively read from the buffer */
+/** Get number of bytes that have not yet been destructively read from the buffer
+ * \return Unread byte count, or -1 on access failure.
+ */
 int cs_get_buffer_unread_bytes(cs_device_t dev);
 
 /** Retrieve trace data from a buffer device, destructively */

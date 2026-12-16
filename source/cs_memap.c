@@ -190,10 +190,16 @@ int _cs_memap_read32(struct cs_device *d, cs_physaddr_t addr, uint32_t *value,
     return _cs_read32_ex(d, reg, value, flags);
 }
 
+int cs_memap_read32_ex(cs_device_t dev, cs_physaddr_t addr, uint32_t *value,
+                        unsigned int flags)
+{
+    return _cs_memap_read32(DEV(dev), addr, value, flags);
+}
+
 uint32_t cs_memap_read32(cs_device_t dev, cs_physaddr_t addr)
 {
     uint32_t value;
-    _cs_memap_read32(DEV(dev), addr, &value, CS_ACCESS_DEFAULT);
+    cs_memap_read32_ex(dev, addr, &value, CS_ACCESS_DEFAULT);
     return value;
 }
 
@@ -235,10 +241,16 @@ int _cs_memap_read64(struct cs_device *d, cs_physaddr_t addr, uint64_t *value,
     return _cs_read64_ex(d, reg, value, flags);
 }
 
+int cs_memap_read64_ex(cs_device_t dev, cs_physaddr_t addr, uint64_t *value,
+                        unsigned int flags)
+{
+    return _cs_memap_read64(DEV(dev), addr, value, flags);
+}
+
 uint64_t cs_memap_read64(cs_device_t dev, cs_physaddr_t addr)
 {
     uint64_t value;
-    _cs_memap_read64(DEV(dev), addr, &value, CS_ACCESS_DEFAULT);
+    cs_memap_read64_ex(dev, addr, &value, CS_ACCESS_DEFAULT);
     return value;
 }
 
@@ -269,16 +281,35 @@ int cs_memap_write64(cs_device_t dev, cs_physaddr_t addr, uint64_t data)
 /*
  * Get the current value of the TAR
  */
-cs_physaddr_t cs_memap_read_TAR(cs_device_t dev)
+int cs_memap_read_TAR_ex(cs_device_t dev, cs_physaddr_t *value,
+                        unsigned int flags)
 {
     struct cs_device *d = DEV(dev);
-    cs_physaddr_t tar = _cs_read32(d, CS_MEMAP_TAR);
+    uint32_t lo;
+    cs_physaddr_t tar;
+    *value = 0;
+    if (_cs_read32_ex(d, CS_MEMAP_TAR, &lo, flags) < 0) {
+        return -1;
+    }
+    tar = lo;
 #ifdef LPAE
     if (d->v.memap.memap_LPAE) {
-        tar |= (((cs_physaddr_t)_cs_read32(d, CS_MEMAP_TARHI)) << 32);
+        uint32_t hi;
+        if (_cs_read32_ex(d, CS_MEMAP_TARHI, &hi, flags) < 0) {
+            return -1;
+        }
+        tar |= (cs_physaddr_t)hi << 32;
     }
 #endif
-    return tar;
+    *value = tar;
+    return 0;
+}
+
+cs_physaddr_t cs_memap_read_TAR(cs_device_t dev)
+{
+    cs_physaddr_t value;
+    cs_memap_read_TAR_ex(dev, &value, CS_ACCESS_DEFAULT);
+    return value;
 }
 
 
@@ -326,12 +357,16 @@ int cs_memap_write_TAR(cs_device_t dev, cs_physaddr_t addr)
 int cs_memap_check_error(cs_device_t dev, int reset)
 {
     struct cs_device *d = DEV(dev);
-    uint32_t trr = _cs_read32(d, CS_MEMAP_TRR);
-    int error_logged = (trr & CS_MEMAP_TRR_ERR);
-    if (reset && error_logged) {
-        _cs_write32_wo(d, CS_MEMAP_TRR, CS_MEMAP_TRR_ERR); /* write the flag to clear it */
+    uint32_t trr;
+    if (_cs_read32_ex(d, CS_MEMAP_TRR, &trr, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
     }
-    return error_logged;
+    if (reset && (trr & CS_MEMAP_TRR_ERR)) {
+        if (_cs_write32_wo(d, CS_MEMAP_TRR, CS_MEMAP_TRR_ERR) < 0) {
+            return -1;
+        }
+    }
+    return (trr & CS_MEMAP_TRR_ERR) != 0;
 }
 
 /* end of cs_memap.c */

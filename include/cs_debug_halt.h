@@ -75,6 +75,7 @@ typedef enum cs_debug_moe {
  *
  *  \param dev      device descriptor for CPU
  *  \param reason   pointer to receive method-of-entry code
+ * \return 1 if true, 0 if false, -1 on access failure.
  */
 int cs_debug_is_halted(cs_device_t dev, cs_debug_moe_t *reason);
 
@@ -94,6 +95,33 @@ int cs_debug_send32(cs_device_t dev, uint32_t data);
  *  \param data     data to write
  */
 int cs_debug_send64(cs_device_t dev, uint64_t data);
+
+/**
+ *  Read a 32-bit value from the transfer register with explicit status.
+ *  No unlock is performed. The caller must supply a valid writable address.
+ *  Detected access failures set *value to zero and latch an error indication.
+ *  No transfer-ready polling is performed.
+ *
+ *  \param dev      device descriptor for CPU
+ *  \param value    valid address receiving the value
+ *  \param flags    CS_ACCESS_* flags, passed through to register access
+ *  \return 0 on success, -1 on access failure.
+ */
+int cs_debug_recv32_ex(cs_device_t dev, uint32_t *value, unsigned int flags);
+
+/**
+ *  Read a 64-bit value from the transfer registers (ARMv8) with explicit status.
+ *  Reads RX for the high word, then TX for the low word. Stops at the first
+ *  detected access failure and sets *value to zero, without returning partial
+ *  data. No unlock or transfer-ready polling is performed. The caller must
+ *  supply a valid writable address.
+ *
+ *  \param dev      device descriptor for CPU
+ *  \param value    valid address receiving the value
+ *  \param flags    CS_ACCESS_* flags, passed through to both register reads
+ *  \return 0 on success, -1 on access failure.
+ */
+int cs_debug_recv64_ex(cs_device_t dev, uint64_t *value, unsigned int flags);
 
 /**
  *  Read a 32-bit value from the transfer register; ignore errors
@@ -119,6 +147,7 @@ uint64_t cs_debug_recv64(cs_device_t dev);
  *    - it is in halted debug state
  *    - it is at a WFI
  *    - it is stalled on a very long-latency instruction
+ * \return 1 if true, 0 if false, -1 on access failure.
  */
 int cs_debug_cpu_is_active(cs_device_t);
 

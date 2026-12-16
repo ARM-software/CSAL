@@ -134,7 +134,8 @@ int cs_tsgen_set_dbg_halt(cs_device_t dev, int dbg_halt);
  *
  * @param dev :  TS generator device.
  *
- * @return int  : 1 if halted, 0 if running, or not TS gen / RO device.
+ * @return int  : 1 if halted, 0 if running or not TS gen / RO device,
+ *                -1 on access failure.
  */
 int cs_tsgen_status_is_dbg_halted(cs_device_t dev);
 

@@ -20,16 +20,31 @@
 #include "cs_debug_sample.h"
 #include "cs_reg_access.h"
 
+int cs_debug_recv32_ex(cs_device_t dev, uint32_t *value, unsigned int flags)
+{
+    return cs_device_read32_ex(dev, CS_DBGDTRTX, value, flags);
+}
+
+
+int cs_debug_recv64_ex(cs_device_t dev, uint64_t *value, unsigned int flags)
+{
+    return cs_device_read32x2_ex(dev, CS_DBGDTRRX, CS_DBGDTRTX, value, flags);
+}
+
+
 uint32_t cs_debug_recv32(cs_device_t dev)
 {
-    struct cs_device *d = DEV(dev);
-    return _cs_read32(d, CS_DBGDTRTX);
+    uint32_t value;
+    cs_debug_recv32_ex(dev, &value, CS_ACCESS_DEFAULT);
+    return value;
 }
 
 
 uint64_t cs_debug_recv64(cs_device_t dev)
 {
-    return cs_device_read32x2(dev, CS_DBGDTRRX, CS_DBGDTRTX);
+    uint64_t value;
+    cs_debug_recv64_ex(dev, &value, CS_ACCESS_DEFAULT);
+    return value;
 }
 
 
@@ -83,44 +98,40 @@ int cs_debug_halt(cs_device_t dev, unsigned int flags)
 
 int cs_debug_is_halted(cs_device_t dev, cs_debug_moe_t *reason)
 {
-    int flag;
     struct cs_device *d = DEV(dev);
+    uint32_t dscr;
     assert(d->type == DEV_CPU_DEBUG);
     assert(!IS_V8(d));
-
-    flag = _cs_isset32(d, CS_DBGDSCR, CS_DBGDSCR_HALTED);
-    if (flag && reason != NULL) {
-        /* Read the MOE field */
-        *reason = (cs_debug_moe_t)((_cs_read32(d, CS_DBGDSCR) >> 2) & 0xF);
+    if (_cs_read32_ex(d, CS_DBGDSCR, &dscr, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
     }
-    return flag;
+    if ((dscr & CS_DBGDSCR_HALTED) && reason != NULL) {
+        *reason = (cs_debug_moe_t)((dscr >> 2) & 0xF);
+    }
+    return (dscr & CS_DBGDSCR_HALTED) != 0;
 }
 
 
 int cs_debug_cpu_is_active(cs_device_t dev)
 {
-    int i;
-    int is_active = 0;
     struct cs_device *d = DEV(dev);
+    int i;
     assert(d->type == DEV_CPU_DEBUG);
     assert(!IS_V8(d));
-
-    _cs_unlock(d);
-    /* What we're aiming to do here is to clear the sticky pipeline advance
-       and then look for it being set.  This shows that the other core is
-       advancing instructions through the pipeline.  It relies on us giving
-       the other core enough time that if "running", some instructions would
-       in fact be advanced - we don't want to falsely report it's stuck just
-       because it's stalled on a memory access or floating-point divide. */
-    _cs_write32_wo(d, CS_DBGDRCR, CS_DBGDRCR_CSPA);
-    /* Poll the bit a few times - this raises the success rate for an active
-       CPU from about 80% to nearly 100%. */
-    for (i = 0; i < 5; ++i) {
-        is_active = _cs_isset32(d, CS_DBGDSCR, CS_DBGDSCR_PipeAdv);
-        if (is_active)
-            break;
+    if (_cs_unlock(d) < 0 ||
+        _cs_write32_wo(d, CS_DBGDRCR, CS_DBGDRCR_CSPA) < 0) {
+        return -1;
     }
-    return is_active;
+    for (i = 0; i < 5; ++i) {
+        uint32_t dscr;
+        if (_cs_read32_ex(d, CS_DBGDSCR, &dscr, CS_ACCESS_DEFAULT) < 0) {
+            return -1;
+        }
+        if (dscr & CS_DBGDSCR_PipeAdv) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 

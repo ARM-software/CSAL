@@ -131,6 +131,7 @@ int cs_pmu_reset(cs_device_t, unsigned int flags);
 
 /**
  *  Test if a PMU is enabled.
+ * \return 1 if true, 0 if false, -1 on access failure.
  */
 int cs_pmu_is_enabled(cs_device_t);
 

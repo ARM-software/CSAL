@@ -315,7 +315,7 @@ int cs_ela_disable(cs_device_t);
 
 /**
    Initialize for reading, and return the number of available entries.
-   Return -1 if this ELA does not have an internal RAM.
+   Return -1 if this ELA does not have an internal RAM or an access fails.
 */
 int cs_ela_read_init(cs_device_t);
 

@@ -31,13 +31,17 @@ extern "C" {
 /** Set the trace source id for a component */
 int cs_set_trace_source_id(cs_device_t dev, cs_atid_t id);
 
-/** Get the current trace source id for a component */
+/** Get the current trace source id for a component
+ * \return Trace ID, or -1 if unsupported or a register access fails.
+ */
 cs_atid_t cs_get_trace_source_id(cs_device_t dev);
 
 /** Enable a trace source to generate trace */
 int cs_trace_enable(cs_device_t dev);
 
-/** Check if trace source is enabled */
+/** Check if trace source is enabled
+ * \return 1 if true, 0 if false, -1 on access failure.
+ */
 int cs_trace_is_enabled(cs_device_t dev);
 
 /** Disable a trace source */

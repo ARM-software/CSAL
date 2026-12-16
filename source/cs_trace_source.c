@@ -105,24 +105,25 @@ int cs_set_trace_source_id(cs_device_t dev, cs_atid_t id)
 
 cs_atid_t cs_get_trace_source_id(cs_device_t dev)
 {
-    cs_atid_t id = (cs_atid_t)(-1);
-
     struct cs_device *d = DEV(dev);
+    uint32_t value;
+    unsigned int off;
     assert(cs_device_has_class(dev, CS_DEVCLASS_SOURCE));
     if (cs_device_has_class(dev, CS_DEVCLASS_CPU)) {
-        if (CS_ETMVERSION_MAJOR(_cs_etm_version(d)) >= CS_ETMVERSION_ETMv4) {
-            id = _cs_read32(d, CS_ETMV4_TRACEIDR);
-        } else {
-            id = _cs_read32(d, CS_ETMTRACEIDR);
-        }
+        off = CS_ETMVERSION_MAJOR(_cs_etm_version(d)) >= CS_ETMVERSION_ETMv4 ?
+              CS_ETMV4_TRACEIDR : CS_ETMTRACEIDR;
     } else if (d->type == DEV_ITM) {
-        id = (_cs_read32(d, CS_ITM_CTRL) >> 16) & 0x7F;
+        off = CS_ITM_CTRL;
     } else if (d->type == DEV_STM) {
-        id = (_cs_read32(d, CS_STM_TCSR) >> 16) & 0x7F;
+        off = CS_STM_TCSR;
     } else {
-        /* can't read source id from this device */
+        return -1;
     }
-    return id;
+    if (_cs_read32_ex(d, off, &value, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
+    }
+    return (d->type == DEV_ITM || d->type == DEV_STM) ?
+           (cs_atid_t)((value >> 16) & 0x7F) : (cs_atid_t)value;
 }
 
 int cs_trace_enable(cs_device_t dev)
@@ -154,18 +155,20 @@ int cs_trace_enable(cs_device_t dev)
 
 int cs_trace_is_enabled(cs_device_t dev)
 {
-    int is_enabled = 0;
     struct cs_device *d = DEV(dev);
+    uint32_t value;
+    int v4;
     assert(cs_device_has_class(dev, CS_DEVCLASS_SOURCE));
-    if (cs_device_has_class(dev, CS_DEVCLASS_CPU)) {
-        if (CS_ETMVERSION_MAJOR(_cs_etm_version(d)) >= CS_ETMVERSION_ETMv4) {
-            is_enabled =
-                    _cs_isset32(d, CS_ETMV4_PRGCTLR, CS_ETMV4_PRGCTLR_en);
-        } else {
-            is_enabled = !_cs_isset32(d, CS_ETMCR, CS_ETMCR_ProgBit);
-        }
+    if (!cs_device_has_class(dev, CS_DEVCLASS_CPU)) {
+        return 0;
     }
-    return is_enabled;
+    v4 = CS_ETMVERSION_MAJOR(_cs_etm_version(d)) >= CS_ETMVERSION_ETMv4;
+    if (_cs_read32_ex(d, v4 ? CS_ETMV4_PRGCTLR : CS_ETMCR,
+                      &value, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
+    }
+    return v4 ? (value & CS_ETMV4_PRGCTLR_en) != 0 :
+                (value & CS_ETMCR_ProgBit) == 0;
 }
 
 int cs_trace_disable(cs_device_t dev)

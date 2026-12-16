@@ -102,21 +102,30 @@ uint32_t cs_device_read(cs_device_t dev, unsigned int off)
 }
 #endif
 
-uint64_t cs_device_read32x2(cs_device_t dev, unsigned int hioff, unsigned int looff)
+int cs_device_read32x2_ex(cs_device_t dev, unsigned int hioff,
+                          unsigned int looff, uint64_t *value,
+                          unsigned int flags)
 {
     struct cs_device *d = (struct cs_device *)dev;
     uint32_t hi, lo;
-    if (cs_check_register(d, hioff, 4) < 0 ||
-        cs_check_register(d, looff, 4) < 0) {
-        return 0;
+    *value = 0;
+    if (cs_check_register_quiet(d, hioff, 4, flags & CS_ACCESS_QUIET) < 0 ||
+        cs_check_register_quiet(d, looff, 4, flags & CS_ACCESS_QUIET) < 0) {
+        return -1;
     }
-    if (_cs_read32_ex(d, hioff, &hi, CS_ACCESS_DEFAULT) < 0) {
-        return 0;
+    if (_cs_read32_ex(d, hioff, &hi, flags) < 0 ||
+        _cs_read32_ex(d, looff, &lo, flags) < 0) {
+        return -1;
     }
-    if (_cs_read32_ex(d, looff, &lo, CS_ACCESS_DEFAULT) < 0) {
-        return 0;
-    }
-    return ((uint64_t)hi << 32) | lo;
+    *value = ((uint64_t)hi << 32) | lo;
+    return 0;
+}
+
+uint64_t cs_device_read32x2(cs_device_t dev, unsigned int hioff, unsigned int looff)
+{
+    uint64_t value;
+    cs_device_read32x2_ex(dev, hioff, looff, &value, CS_ACCESS_DEFAULT);
+    return value;
 }
 
 uint64_t cs_device_read64(cs_device_t dev, unsigned int off)

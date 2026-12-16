@@ -21,28 +21,28 @@
 #include "cs_ts_gen.h"
 #include "cs_trace_source.h"
 
-uint64_t _ts_read(struct cs_device *d)
+static int _ts_read(struct cs_device *d, uint64_t *value)
 {
-    uint32_t rd_r_l, rd_r_h;
-    uint32_t val_l, val_h, val_h_next;
-
-    rd_r_l = CS_CNTCVL;
-    rd_r_h = CS_CNTCVU;
+    uint32_t rd_r_l = CS_CNTCVL, rd_r_h = CS_CNTCVU;
+    uint32_t lo, hi, next_hi;
+    *value = 0;
     if (d->v.ts.config.if_type == TSGEN_INTERFACE_RO) {
         rd_r_l = CS_RO_CNTCVL;
         rd_r_h = CS_RO_CNTCVU;
     }
-
-    val_h = _cs_read32(d, rd_r_h);
-    val_l = _cs_read32(d, rd_r_l);
-    val_h_next = _cs_read32(d, rd_r_h);
-
-    /* high wrapped while we were reading low */
-    if (val_h_next != val_h) {
-        val_l = _cs_read32(d, rd_r_l);
-        val_h = val_h_next;
+    if (_cs_read32_ex(d, rd_r_h, &hi, CS_ACCESS_DEFAULT) < 0 ||
+        _cs_read32_ex(d, rd_r_l, &lo, CS_ACCESS_DEFAULT) < 0 ||
+        _cs_read32_ex(d, rd_r_h, &next_hi, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
     }
-    return (((uint64_t)val_h << 32) | val_l);
+    if (next_hi != hi) {
+        if (_cs_read32_ex(d, rd_r_l, &lo, CS_ACCESS_DEFAULT) < 0) {
+            return -1;
+        }
+        hi = next_hi;
+    }
+    *value = ((uint64_t)hi << 32) | lo;
+    return 0;
 }
 
 int _cs_tsgen_enable(struct cs_device *d, int enable)
@@ -64,8 +64,7 @@ int cs_tsgen_readvalue(cs_device_t dev, uint64_t *value)
 {
     struct cs_device *d = DEV(dev);
     if ((d->type == DEV_TS) && (value != NULL)) {
-        *value = _ts_read(d);
-        return 0;
+        return _ts_read(d, value);
     }
     return -1;
 }
@@ -77,7 +76,7 @@ int cs_get_global_timestamp(uint64_t *ts)
     if (G.timestamp_device != NULL) {
         if (ts != NULL) {
             struct cs_device *d = G.timestamp_device;
-            *ts = _ts_read(d);
+            return _ts_read(d, ts);
         }
         return 0;
     }
@@ -118,11 +117,14 @@ int cs_tsgen_set_dbg_halt(cs_device_t dev, int dbg_halt)
 int cs_tsgen_status_is_dbg_halted(cs_device_t dev)
 {
     struct cs_device *d = DEV(dev);
-    if ((d->type == DEV_TS) && (d->v.ts.config.if_type != TSGEN_INTERFACE_RO)) {
-        if ((_cs_read32(d, CS_CNTSR) & CS_CNTSR_DBGH) != 0)
-            return 1;
+    uint32_t value;
+    if (d->type != DEV_TS || d->v.ts.config.if_type == TSGEN_INTERFACE_RO) {
+        return 0;
     }
-    return 0;
+    if (_cs_read32_ex(d, CS_CNTSR, &value, CS_ACCESS_DEFAULT) < 0) {
+        return -1;
+    }
+    return (value & CS_CNTSR_DBGH) != 0;
 }
 
 int cs_tsgen_set_freq_id(cs_device_t dev, uint32_t freq)
@@ -139,8 +141,7 @@ int cs_tsgen_get_freq_id(cs_device_t dev, uint32_t *freq)
 {
     struct cs_device *d = DEV(dev);
     if ((freq != NULL) && (d->type == DEV_TS) && (d->v.ts.config.if_type != TSGEN_INTERFACE_RO)) {
-        *freq = _cs_read32(d, CS_CNTFID0);
-        return 0;
+        return _cs_read32_ex(d, CS_CNTFID0, freq, CS_ACCESS_DEFAULT);
     }
     return -1;
 }
